@@ -6,4 +6,5 @@ export { default as ResetPasswordScreen } from './screens/ResetPasswordScreen';
 export { default as VerifyEmailScreen } from './screens/VerifyEmailScreen';
 export { default as SplashScreen } from './screens/SplashScreen';
 export { default as OnboardingScreen } from './screens/OnboardingScreen';
+export { default as ConfirmEmailChangeScreen } from './screens/ConfirmEmailChangeScreen';
 export * from './types';

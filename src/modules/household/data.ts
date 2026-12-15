@@ -85,6 +85,7 @@ export const KIND_LABELS: Record<Activity['kind'], { label: string; icon: string
   event: { label: 'Événement', icon: 'event' },
   document: { label: 'Document', icon: 'folder' },
   member: { label: 'Membre', icon: 'person_add' },
+  household: { label: 'Foyer', icon: 'family_restroom' },
 };
 
 export const WEEKDAY_SHORT = ['DIM', 'LUN', 'MAR', 'MER', 'JEU', 'VEN', 'SAM'];

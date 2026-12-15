@@ -1,7 +1,7 @@
 // Écran de verrouillage : par-dessus l'app connectée tant que Face ID n'a pas reconnu la personne.
 // La reconnaissance se lance toute seule ; le code du téléphone sert de secours.
 // L'écran demandé (par exemple ouvert depuis une notification) est déjà prêt dessous : il apparaît au déverrouillage.
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { Animated, AppState, Easing, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -10,11 +10,15 @@ import { Icon } from '@/components/icon';
 import { PrimaryButton, SecondaryButton } from '@/components/ui/kit';
 import { FontFamily, Serene, Tint } from '@/constants/design';
 import { appLock, useAppLock } from '@/lib/app-lock';
+import { authenticateBiometric, detectBiometricSupport } from '@/lib/biometrics';
+import { firstNameOf } from '@/lib/initials';
+import { useSession } from '@/lib/session';
 
 type Scan = 'idle' | 'scanning' | 'success';
 
 export function AppLockScreen() {
   const { locked } = useAppLock();
+  const { user } = useSession();
   const insets = useSafeAreaInsets();
   const [scan, setScan] = useState<Scan>('idle');
   const [pulse] = useState(() => new Animated.Value(0));
@@ -40,13 +44,33 @@ export function AppLockScreen() {
     return () => subscription.remove();
   }, []);
 
-  // Démo : Face ID se lance tout seul, reconnaît en ~1 s, puis l'écran s'efface.
+  const [label, setLabel] = useState('Face ID');
+
+  // Libellé selon le capteur de l'appareil (Face ID ou empreinte).
+  useEffect(() => {
+    let active = true;
+    detectBiometricSupport().then((support) => {
+      if (active) setLabel(support.kind === 'fingerprint' ? 'empreinte digitale' : 'Face ID');
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  // Reconnaissance réelle : se lance toute seule au verrouillage ; le code du téléphone sert de secours.
+  const runAuth = useCallback(async (fallbackToPasscode: boolean) => {
+    setScan('scanning');
+    const ok = await authenticateBiometric('Déverrouiller Bringo Mind', fallbackToPasscode);
+    setScan(ok ? 'success' : 'idle');
+  }, []);
+
+  // Au verrouillage, l'écran apparaît et la reconnaissance se lance.
   useEffect(() => {
     if (!locked) return undefined;
     fade.setValue(1);
-    const start = setTimeout(() => setScan('scanning'), 450);
+    const start = setTimeout(() => void runAuth(false), 350);
     return () => clearTimeout(start);
-  }, [locked, fade]);
+  }, [locked, fade, runAuth]);
 
   useEffect(() => {
     if (scan !== 'scanning') return undefined;
@@ -57,11 +81,7 @@ export function AppLockScreen() {
       ]),
     );
     loop.start();
-    const done = setTimeout(() => setScan('success'), 1000);
-    return () => {
-      loop.stop();
-      clearTimeout(done);
-    };
+    return () => loop.stop();
   }, [scan, pulse]);
 
   useEffect(() => {
@@ -95,13 +115,13 @@ export function AppLockScreen() {
           <Icon name={scan === 'success' ? 'check' : 'face'} size={44} color={scan === 'success' ? Serene.onPrimary : BRAND.navy} />
         </Animated.View>
         <Text style={styles.status}>
-          {scan === 'success' ? 'Bonjour Claire' : scan === 'scanning' ? 'Reconnaissance Face ID…' : 'Regardez votre téléphone'}
+          {scan === 'success' ? `Bonjour ${firstNameOf(user?.full_name)}`.trim() : scan === 'scanning' ? `Reconnaissance ${label}…` : 'Regardez votre téléphone'}
         </Text>
       </View>
 
       <View style={styles.actions}>
-        <PrimaryButton label="Déverrouiller avec Face ID" icon="face" onPress={() => setScan('scanning')} />
-        <SecondaryButton label="Utiliser le code du téléphone" icon="pin" onPress={() => setScan('success')} />
+        <PrimaryButton label={`Déverrouiller avec ${label}`} icon="face" onPress={() => void runAuth(false)} />
+        <SecondaryButton label="Utiliser le code du téléphone" icon="pin" onPress={() => void runAuth(true)} />
       </View>
     </Animated.View>
   );

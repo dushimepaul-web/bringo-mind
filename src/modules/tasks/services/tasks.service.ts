@@ -5,7 +5,7 @@ import { api, getAll, isApiError } from '@/lib/api';
 import { deviceTimeZone } from '@/lib/device-info';
 import { sessionStore } from '@/lib/session';
 
-import { categoryIcon, categoryLabel } from '../data';
+import { categoryIcon, categoryLabel, setCategoryLabels } from '../data';
 import type { ActiveHousehold, CategoryOption, Task, TaskDraft, TaskStatus } from '../types';
 
 /** Tâche telle que renvoyée par l'API (`TaskOut`). */
@@ -32,9 +32,26 @@ export type TaskDto = {
   completion_note: string | null;
   archived_at?: string | null;
   origin: string;
+  recurrence_rule?: string | null;
   created_at: string;
   updated_at: string;
   version?: number;
+};
+
+/** Entrée du journal d'une tâche (`HistoryOut`). */
+export type TaskHistoryDto = { id: number; event: string; actor_id: string | null; changes: Record<string, unknown>; created_at: string };
+
+/** Rappel programmé d'une tâche (`ReminderOut`). */
+export type TaskReminderDto = {
+  id: string;
+  scheduled_for: string;
+  sent_at: string | null;
+  status: string;
+  channel: 'in_app' | 'email' | 'web_push';
+  channels?: ('in_app' | 'email' | 'web_push')[];
+  offset_minutes: number;
+  source?: string;
+  last_error?: string | null;
 };
 
 /** Catégorie renvoyée par GET /categories. */
@@ -51,7 +68,9 @@ const MINUTE_MS = 60_000;
 const MAX_OFFSET_MINUTES = 60 * 24 * 60;
 const MAX_REMINDERS = 5;
 
-function toStatus(status: TaskDto['status']): TaskStatus {
+function toStatus(status: TaskDto['status'], archivedAt?: string | null): TaskStatus {
+  // Archiver garde le statut (ex. « completed ») et remplit `archived_at` (vérifié en direct).
+  if (archivedAt) return 'archived';
   if (status === 'completed') return 'done';
   if (status === 'cancelled' || status === 'archived') return 'archived';
   return 'open';
@@ -115,7 +134,7 @@ export function toTask(dto: TaskDto, ctx: TaskContext): Task {
     context: [label, householdName ? `Partagée • ${householdName}` : 'Personnelle'].filter(Boolean).join(' • '),
     description: dto.description ?? '',
     priority: VALUE_BY_PRIORITY[dto.priority] ?? 2,
-    status: toStatus(dto.status),
+    status: toStatus(dto.status, dto.archived_at),
     inProgress: dto.status === 'in_progress',
     dueAt,
     hasTime,
@@ -132,6 +151,7 @@ export function toTask(dto: TaskDto, ctx: TaskContext): Task {
     completedAt: dto.completed_at ? new Date(dto.completed_at) : undefined,
     suggested: !dto.is_confirmed || dto.status === 'needs_review',
     version: dto.version ?? 1,
+    recurrenceRule: dto.recurrence_rule ?? null,
   };
 }
 
@@ -190,14 +210,38 @@ export const tasksApi = {
 
   /** API-TSK-001 : catégories proposées par l'application, puis catégories personnelles. */
   categories: async (): Promise<CategoryOption[]> => {
+    // `id` est le code attendu par POST/PATCH /tasks (`home`, `bills`… ; nom pour une catégorie personnelle) ;
+    // `name` est le libellé à afficher. Envoyer le nom donnait 404 « Catégorie introuvable » (vérifié en direct).
     const items = await api.get<CategoryDto[] | null>('/categories');
-    return (items ?? []).map((item) => ({
-      code: item.name,
-      label: categoryLabel(item.name),
-      icon: categoryIcon(item.name),
+    const options = (items ?? []).map((item) => ({
+      code: item.id,
+      label: item.name,
+      icon: item.custom ? 'label' : categoryIcon(item.id),
       custom: Boolean(item.custom),
+      customId: item.custom_id ?? null,
     }));
+    setCategoryLabels(options);
+    return options;
   },
+
+  /** Catégories personnelles : créer, renommer, supprimer (`custom_id`). Les catégories proposées sont fixes. */
+  createCategory: (name: string) => api.post<CategoryDto>('/categories', { name }),
+  renameCategory: (customId: string, name: string) => api.patch<CategoryDto>(`/categories/${customId}`, { name }),
+  deleteCategory: (customId: string) => api.delete(`/categories/${customId}`),
+
+  /** Corbeille : tâches supprimées (restaurables). */
+  trash: () => api.get<(TaskDto & { deleted_at?: string | null })[] | null>('/tasks/trash'),
+
+  /** Journal des modifications d'une tâche. */
+  history: (id: string) => api.get<TaskHistoryDto[] | null>(`/tasks/${id}/history`),
+
+  /** Prochaines dates d'une tâche récurrente (vide si elle ne se répète pas). */
+  occurrences: (id: string) => api.get<string[] | null>(`/tasks/${id}/occurrences`),
+
+  /** Rappels programmés de la tâche, et ajout d'un rappel à une date précise. */
+  reminders: (id: string) => api.get<TaskReminderDto[] | null>(`/tasks/${id}/reminders`),
+  addReminder: (id: string, remindAt: Date, channels: ('in_app' | 'email' | 'web_push')[] = ['in_app']) =>
+    api.post<TaskReminderDto[] | null>(`/tasks/${id}/reminders`, { remind_at: remindAt.toISOString(), channels }),
 
   /** Foyer actif et membres (attribution, nom affiché). */
   household: () => loadHousehold().catch((error: unknown) => {
@@ -215,15 +259,18 @@ export const tasksApi = {
     api.patch<TaskDto>(`/tasks/${id}`, { ...body(draft), reminder_offsets: toOffsets(draft), version }),
 
   /** API-TSK-009 : nouvelle échéance (report), rappels décalés d'autant côté serveur. */
+  // Le fuseau est envoyé à chaque fois : sans lui, le serveur lit l'heure en UTC (14:30 devenait 16:30 à Bujumbura).
   reschedule: (id: string, version: number, dueAt: Date, hasTime: boolean) =>
-    api.patch<TaskDto>(`/tasks/${id}`, { ...dueFields({ dueAt, hasTime }), version }),
+    api.patch<TaskDto>(`/tasks/${id}`, { ...dueFields({ dueAt, hasTime }), timezone: deviceTimeZone(), version }),
 
   /** API-TSK-014 : terminer (note et justificatif facultatifs). */
   complete: (id: string, note?: string) =>
     api.post<TaskDto>(`/tasks/${id}/complete`, { note: note ?? null, proof_document_id: null }),
 
   /** Rouvrir une tâche terminée : repasse en planifiée (PATCH `status`). */
-  reopen: (id: string, version: number) => api.patch<TaskDto>(`/tasks/${id}`, { status: 'planned', version }),
+  // Le serveur exige un motif de réouverture (422 sinon).
+  reopen: (id: string, version: number, reason = 'Rouverte depuis l’application mobile') =>
+    api.patch<TaskDto>(`/tasks/${id}`, { status: 'planned', reason, version }),
 
   /** API-TSK-012 / 013 : archiver / désarchiver. */
   archive: (id: string) => api.post<TaskDto>(`/tasks/${id}/archive`),

@@ -13,12 +13,16 @@ export type ActionCard = {
   href: Href;
 };
 
+/** Pièce jointe d'un message (affichage + téléchargement). */
+export type Attachment = { id: string; name: string; mimeType: string };
+
 export type Message = {
   id: string;
   from: 'kora' | 'me';
   text: string;
   at: Date;
   cards?: ActionCard[];
+  attachments?: Attachment[];
 };
 
 export const QUICK_QUESTIONS: { label: string; icon: string }[] = [

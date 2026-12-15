@@ -1,7 +1,7 @@
 // API Localisation (contrat 2.11.0) : conversion de devises et traduction.
 import { api } from '@/lib/api';
 
-export type ConversionDto = { amount: number; from: string; to: string; converted: number; rate: number };
+export type ConversionDto = { amount: number; from: string; to: string; converted: number; rate: number; rate_date: string; is_latest: boolean };
 export type TranslationDto = { text: string; detected_source: string; target: string };
 
 export const localizationApi = {

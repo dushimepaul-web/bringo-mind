@@ -26,7 +26,7 @@ import { useSession } from '@/lib/session';
 import { DARK, LIGHT, useAppColors, type AppColors } from '@/constants/app-colors';
 import { FontFamily, Radius, Space } from '@/constants/design';
 
-import { login } from '../services/auth.service';
+import { login, getOnboarding } from '../services/auth.service';
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
@@ -101,6 +101,13 @@ export default function LoginScreen() {
         rememberMe: remember,
       });
       await signIn(session);
+      // Assistant de première utilisation du compte (GET /settings/onboarding) : proposé une seule fois.
+      const onboarding = await getOnboarding().catch(() => null);
+      if (onboarding?.pending) {
+        appLock.unlock();
+        router.replace({ pathname: '/onboarding', params: { account: '1' } });
+        return;
+      }
       openApp();
     } catch (error) {
       setLoading(false);

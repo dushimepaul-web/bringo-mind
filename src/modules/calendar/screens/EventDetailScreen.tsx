@@ -16,8 +16,23 @@ import { useSession } from '@/lib/session';
 import { conflictsFor, durationOf, formatDuration, reminderLabel, timeZoneLabel } from '../data';
 import { useTones } from '../components/calendar-ui';
 import { ensureEvent, eventActions, loadEventReminder, useCalendarState, useEvent } from '../store';
+import type { Attendee, AttendeeResponse } from '../types';
 
-type Sheet = 'menu' | 'cancel' | null;
+type Sheet = 'menu' | 'cancel' | 'respond' | null;
+
+const RESPONSE_LABEL: Record<AttendeeResponse, string> = {
+  needs_action: 'En attente',
+  accepted: 'Accepté',
+  declined: 'Décliné',
+  tentative: 'Peut-être',
+};
+
+const RESPONSE_OPTIONS: { value: AttendeeResponse; icon: string }[] = [
+  { value: 'accepted', icon: 'check_circle' },
+  { value: 'tentative', icon: 'help' },
+  { value: 'declined', icon: 'cancel' },
+  { value: 'needs_action', icon: 'schedule' },
+];
 
 export default function EventDetailScreen() {
   const tones = useTones();
@@ -28,6 +43,7 @@ export default function EventDetailScreen() {
   const { events } = useCalendarState();
   const [sheet, setSheet] = useState<Sheet>(null);
   const [toast, setToast] = useState<{ text: string; undo?: () => void } | null>(null);
+  const [responding, setResponding] = useState<Attendee | null>(null);
   const { user } = useSession();
   // Événement ouvert depuis un autre écran : chargé s'il manque ; puis son rappel.
   const load = useQuery(`event-${id ?? ''}`, async () => {
@@ -85,6 +101,10 @@ export default function EventDetailScreen() {
 
   const editable = !event.readOnly && !event.cancelled;
   const guests = event.shared ? event.members.filter((name) => name !== 'Vous') : event.members;
+  const openRespond = (attendee: Attendee) => {
+    setResponding(attendee);
+    setSheet('respond');
+  };
 
   const cancel = () => {
     setSheet(null);
@@ -181,16 +201,37 @@ export default function EventDetailScreen() {
               dark
             />
           ) : null}
-          {guests.map((name) => (
-            <Person
-              key={name}
-              initial={name.charAt(0).toUpperCase()}
-              name={name}
-              detail={event.shared ? 'Membre du foyer' : 'Invité'}
-              external={!event.shared}
-            />
-          ))}
-          {event.source !== 'external' && guests.length === 0 ? (
+          {event.source === 'personal'
+            ? event.attendees.map((attendee) => (
+                <Pressable
+                  key={attendee.id}
+                  disabled={!editable}
+                  style={({ pressed }) => [pressed && styles.pressed]}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Réponse de ${attendee.email} : ${RESPONSE_LABEL[attendee.response]}`}
+                  onPress={() => openRespond(attendee)}>
+                  <Person
+                    initial={attendee.email.charAt(0).toUpperCase()}
+                    name={attendee.email}
+                    detail={editable ? `${RESPONSE_LABEL[attendee.response]} • modifier` : RESPONSE_LABEL[attendee.response]}
+                    external
+                    response={attendee.response}
+                  />
+                </Pressable>
+              ))
+            : guests.map((name) => (
+                <Person
+                  key={name}
+                  initial={name.charAt(0).toUpperCase()}
+                  name={name}
+                  detail={event.shared ? 'Membre du foyer' : 'Invité'}
+                  external={!event.shared}
+                />
+              ))}
+          {event.source === 'personal' && event.attendees.length === 0 ? (
+            <Text style={styles.privacy}>Aucun autre participant.</Text>
+          ) : null}
+          {event.source === 'household' && guests.length === 0 ? (
             <Text style={styles.privacy}>Aucun autre participant.</Text>
           ) : null}
         </View>
@@ -269,6 +310,25 @@ export default function EventDetailScreen() {
           </Pressable>
         </View>
       </BottomSheet>
+
+      <BottomSheet
+        visible={sheet === 'respond'}
+        title={responding ? `Réponse de ${responding.email}` : 'Réponse du participant'}
+        subtitle="Enregistrez la réponse de ce participant."
+        onClose={() => setSheet(null)}>
+        {RESPONSE_OPTIONS.map((option) => (
+          <SheetOption
+            key={option.value}
+            icon={option.icon}
+            label={RESPONSE_LABEL[option.value]}
+            hint={responding?.response === option.value ? 'Réponse actuelle' : undefined}
+            onPress={() => {
+              if (responding) eventActions.respondAttendee(event.id, responding.id, option.value);
+              setSheet(null);
+            }}
+          />
+        ))}
+      </BottomSheet>
     </SafeAreaView>
   );
 }
@@ -312,15 +372,25 @@ function Person({
   detail,
   dark,
   external,
+  response,
 }: {
   initial: string;
   name: string;
   detail: string;
   dark?: boolean;
   external?: boolean;
+  response?: AttendeeResponse;
 }) {
   const { c, styles } = useLook();
   const kitStyles = useKitStyles();
+  const status = response
+    ? ({
+        accepted: { icon: 'check_circle', color: c.success },
+        declined: { icon: 'cancel', color: c.error },
+        tentative: { icon: 'help', color: '#D97706' },
+        needs_action: { icon: 'schedule', color: c.muted },
+      }[response] as { icon: string; color: string })
+    : null;
   return (
     <View style={[styles.person, styles.infoBorder]}>
       <View style={[styles.avatar, dark ? styles.avatarDark : external ? styles.avatarExternal : styles.avatarTeal]}>
@@ -330,7 +400,13 @@ function Person({
         <Text style={styles.personName}>{name}</Text>
         <Text style={kitStyles.muted}>{detail}</Text>
       </View>
-      {external ? <Tag label="Externe" /> : <Icon name="check_circle" size={20} color={c.success} />}
+      {status ? (
+        <Icon name={status.icon} size={20} color={status.color} />
+      ) : external ? (
+        <Tag label="Externe" />
+      ) : (
+        <Icon name="check_circle" size={20} color={c.success} />
+      )}
     </View>
   );
 }

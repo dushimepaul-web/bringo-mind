@@ -9,6 +9,7 @@ import { Icon } from '@/components/icon';
 import { Chip, PrimaryButton, TopBar, useKitStyles } from '@/components/ui/kit';
 import { DARK, LIGHT, useScopedColors, type AppColors } from '@/constants/app-colors';
 import { FontFamily } from '@/constants/design';
+import { IS_DEMO } from '@/lib/config';
 
 import { useHouseholdStyles } from '../components/household-ui';
 import { isValidEmail } from '../data';
@@ -25,10 +26,11 @@ export default function CreateHouseholdScreen() {
   const { c, styles } = useLook();
   const kitStyles = useKitStyles();
   const householdStyles = useHouseholdStyles();
-  const [name, setName] = useState('Foyer Martin');
+  // Démo : nom prérempli ; mode « api » : champ vide.
+  const [name, setName] = useState(IS_DEMO ? 'Foyer Martin' : '');
   const [kind, setKind] = useState('family');
-  const [inviteNow, setInviteNow] = useState(true);
-  const [email, setEmail] = useState('thomas.martin@email.fr');
+  const [inviteNow, setInviteNow] = useState(IS_DEMO);
+  const [email, setEmail] = useState(IS_DEMO ? 'thomas.martin@email.fr' : '');
   const [focus, setFocus] = useState<'name' | 'email' | null>(null);
 
   const nameOk = name.trim().length >= 2;
@@ -55,7 +57,7 @@ export default function CreateHouseholdScreen() {
             onFocus={() => setFocus('name')}
             onBlur={() => setFocus(null)}
             maxLength={40}
-            placeholder="Ex. Foyer Martin"
+            placeholder="Ex. Foyer Ndayishimiye"
             placeholderTextColor={c.muted}
             selectionColor={c.link}
             accessibilityLabel="Nom du foyer"

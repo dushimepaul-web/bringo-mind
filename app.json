@@ -41,7 +41,35 @@
       ],
       "expo-secure-store",
       "expo-status-bar",
-      "expo-web-browser"
+      "expo-web-browser",
+      [
+        "expo-audio",
+        {
+          "microphonePermission": "Bringo Mind utilise le micro pour vos notes et commandes vocales.",
+          "recordAudioAndroid": true
+        }
+      ],
+      [
+        "expo-notifications",
+        {
+          "icon": "./assets/images/android-icon-monochrome.png",
+          "color": "#0F1839"
+        }
+      ],
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "Bringo Mind accède à vos photos pour joindre des images et des documents.",
+          "cameraPermission": "Bringo Mind utilise l’appareil photo pour photographier des documents."
+        }
+      ],
+      [
+        "expo-local-authentication",
+        {
+          "faceIDPermission": "Autorisez Bringo Mind à utiliser Face ID pour déverrouiller l’application."
+        }
+      ],
+      "expo-asset"
     ],
     "experiments": {
       "typedRoutes": true,

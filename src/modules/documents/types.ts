@@ -27,4 +27,13 @@ export type DocItem = {
   linked?: { kind: 'task' | 'event'; id: string; title: string };
   /** Version de la ligne côté serveur (verrouillage optimiste, mode « api »). */
   version?: number;
+  /** Mode « api » : catégorie réelle du serveur (`category` ne sert alors qu'aux couleurs et à l'icône). */
+  categoryId?: string | null;
+  categoryName?: string;
+  /** Mode « api » : nom d'origine du fichier (pour le téléchargement). */
+  fileName?: string;
+  /** Mode « api » : taille exacte en octets (barre de stockage). */
+  sizeBytes?: number;
+  /** Document sensible : une confirmation d'identité est exigée avant l'accès. */
+  sensitive?: boolean;
 };

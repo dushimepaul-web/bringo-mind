@@ -1,8 +1,9 @@
 // S-22 - Réglages des notifications | Module M10 Notifications | Phase S8
 // Comme les réglages du téléphone : icônes dans des carrés de couleur, chaque interrupteur s'enregistre
 // tout de suite (pas de bouton « Enregistrer »), heures de silence choisies sur des roues à 3 lignes.
+import { router } from 'expo-router';
 import { useEffect, useState } from 'react';
-import { ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Platform, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { Icon } from '@/components/icon';
@@ -37,6 +38,9 @@ const two = (value: number) => String(value).padStart(2, '0');
 const HOUR_ITEMS = Array.from({ length: 24 }, (_, value) => ({ key: `h${value}`, label: two(value) }));
 const MINUTE_ITEMS = Array.from({ length: 12 }, (_, value) => ({ key: `m${value * 5}`, label: two(value * 5) }));
 
+/** Push : seul le web (web_push) est géré pour l'instant ; le mobile attend expo-notifications + Firebase. */
+const PUSH_READY = Platform.OS === 'web';
+
 export default function NotificationSettingsScreen() {
   const { c, styles } = useLook();
   const kitStyles = useKitStyles();
@@ -57,7 +61,14 @@ export default function NotificationSettingsScreen() {
 
   const channels: { key: NotificationChannelKey; icon: string; tint: string; title: string; subtitle: string }[] = [
     { key: 'in_app', icon: 'notifications', tint: '#E5484D', title: 'Dans l’application', subtitle: 'Centre de notifications Bringo Mind' },
-    { key: 'web_push', icon: 'phone_iphone', tint: '#2F7BE0', title: 'Notifications push', subtitle: 'Sur vos appareils inscrits' },
+    {
+      key: 'web_push',
+      icon: 'phone_iphone',
+      tint: '#2F7BE0',
+      title: 'Notifications push',
+      // Le push mobile demande expo-notifications et la configuration Firebase du serveur (pas encore en place).
+      subtitle: PUSH_READY ? 'Sur vos appareils inscrits' : 'Bientôt disponible sur le téléphone',
+    },
     { key: 'email', icon: 'mail', tint: '#0FB5A3', title: 'E-mail', subtitle: user?.email ?? 'À l’adresse de votre compte' },
   ];
   const activeChannels = Object.values(settings.channels).filter(Boolean).length;
@@ -86,10 +97,26 @@ export default function NotificationSettingsScreen() {
                 title={channel.title}
                 subtitle={channel.subtitle}
                 right={
-                  <ToggleSwitch value={settings.channels[channel.key]} label={channel.title} onValueChange={(value) => setChannel(channel.key, value)} />
+                  <ToggleSwitch
+                    value={settings.channels[channel.key]}
+                    label={channel.title}
+                    disabled={channel.key === 'web_push' && !PUSH_READY}
+                    onValueChange={(value) => setChannel(channel.key, value)}
+                  />
                 }
               />
             ))}
+          </SettingsSection>
+
+          <SettingsSection title="Suivi">
+            <SettingsRow
+              first
+              icon="outbox"
+              tint="#6B7280"
+              title="Historique des envois"
+              subtitle="Ce qui a été envoyé, par quel canal, et les échecs"
+              onPress={() => router.push('/notifications/deliveries')}
+            />
           </SettingsSection>
 
           <SettingsSection title="Rappels et résumés">

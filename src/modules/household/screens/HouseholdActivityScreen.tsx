@@ -51,8 +51,13 @@ export default function HouseholdActivityScreen() {
     return result;
   }, [activity, filter]);
 
-  const person = (who: string): { label: string; avatar: string; color: string; kora: boolean } => {
+  const person = (who: string, item?: Activity): { label: string; avatar: string; color: string; kora: boolean } => {
     if (who === 'kora') return { label: 'Kora', avatar: 'Kora', color: c.solid, kora: true };
+    // Mode « api » : le serveur donne le nom de l'auteur et indique si c'est la personne connectée.
+    if (item?.whoName) {
+      const member = members.find((entry) => entry.name === item.whoName);
+      return { label: item.isMe ? 'Vous' : firstName(item.whoName), avatar: item.whoName, color: member?.color ?? '#94a3b8', kora: false };
+    }
     const member = members.find((entry) => entry.id === who);
     return {
       label: member ? (member.you ? 'Vous' : firstName(member.name)) : 'Un ancien membre',
@@ -92,7 +97,7 @@ export default function HouseholdActivityScreen() {
               </View>
               <View style={[kitStyles.card, styles.list]}>
                 {group.items.map((item, index) => {
-                  const who = person(item.who);
+                  const who = person(item.who, item);
                   const kind = KIND_LABELS[item.kind];
                   // « Vous avez… » plutôt que « Vous a… ».
                   const verb = who.label === 'Vous' ? item.verb.replace(/^a /, 'avez ') : item.verb;

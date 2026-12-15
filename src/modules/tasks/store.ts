@@ -287,5 +287,34 @@ export const taskActions = {
   setFlash(flash: Snapshot['flash']) {
     emit({ flash });
   },
+  /** Tâche restaurée depuis l'écran Corbeille : elle revient dans la liste. */
+  restored(dto: TaskDto) {
+    emit({ tasks: [toTask(dto, context()), ...state.tasks.filter((task) => task.id !== dto.id)] });
+  },
+};
+
+/** Recharge les catégories (après création, renommage ou suppression) ; les libellés se mettent à jour. */
+async function reloadCategories() {
+  const categories = await tasksApi.categories();
+  emit({ categories, tasks: [...state.tasks] });
+}
+
+/** Catégories personnelles de tâches. Lèvent l'erreur pour que l'écran l'affiche. */
+export const taskCategoryActions = {
+  async create(name: string) {
+    await tasksApi.createCategory(name.trim());
+    await reloadCategories();
+  },
+  async rename(customId: string, name: string) {
+    await tasksApi.renameCategory(customId, name.trim());
+    // Le serveur change aussi le code des tâches rangées dans cette catégorie : on les recharge.
+    await reloadCategories();
+    await syncTasks();
+  },
+  async remove(customId: string) {
+    await tasksApi.deleteCategory(customId);
+    await reloadCategories();
+    await syncTasks();
+  },
 };
 

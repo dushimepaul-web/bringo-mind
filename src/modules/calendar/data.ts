@@ -93,19 +93,21 @@ export function conflictsFor(
   );
 }
 
-/** Propose jusqu'à 3 créneaux libres le même jour, entre 08h00 et 20h00, par pas de 30 min. */
+/** Propose jusqu'à 3 créneaux libres le même jour, pendant les heures de travail (08h00–20h00 par défaut), par pas de 30 min. */
 export function freeSlots(
   slot: { start: Date; end: Date; id?: string },
   events: CalendarEvent[],
   count = 3,
+  hours: [number, number] = [8 * 60, 20 * 60],
 ): Date[] {
   const duration = slot.end.getTime() - slot.start.getTime();
   const result: Date[] = [];
   // Aujourd'hui : uniquement des créneaux à venir (à partir de la prochaine demi-heure).
   const now = today();
   const nowMinutes = now.getHours() * 60 + now.getMinutes();
-  const firstMinute = dayOffset(slot.start) === 0 ? Math.max(8 * 60, Math.ceil(nowMinutes / 30) * 30) : 8 * 60;
-  for (let minutes = firstMinute; minutes + duration / 60000 <= 20 * 60; minutes += 30) {
+  const [dayStart, dayEnd] = hours;
+  const firstMinute = dayOffset(slot.start) === 0 ? Math.max(dayStart, Math.ceil(nowMinutes / 30) * 30) : dayStart;
+  for (let minutes = firstMinute; minutes + duration / 60000 <= dayEnd; minutes += 30) {
     const start = atTime(slot.start, Math.floor(minutes / 60), minutes % 60);
     const end = new Date(start.getTime() + duration);
     if (start.getTime() === slot.start.getTime()) continue;

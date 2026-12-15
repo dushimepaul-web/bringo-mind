@@ -13,6 +13,14 @@ export type VaultRecordDto = {
   created_at: string;
 };
 
+export const VAULT_CATEGORIES = ['identity', 'health', 'housing', 'insurance', 'warranty', 'receipt', 'travel', 'education', 'other'] as const;
+export type VaultCategory = (typeof VAULT_CATEGORIES)[number];
+
+export type VaultHistoryDto = {
+  access: { action: string; created_at: string; ip_address: string | null }[];
+  versions: VaultRecordDto[];
+};
+
 export const vaultApi = {
   list: (query?: { category?: string; expiring_before?: string; search?: string }) =>
     api.get<VaultRecordDto[]>('/vault', { query }),
@@ -21,8 +29,8 @@ export const vaultApi = {
   update: (id: string, patch: { title?: string; notes?: string; expires_on?: string | null; category?: string }) =>
     api.patch<VaultRecordDto>(`/vault/${id}`, patch),
   remove: (id: string) => api.delete(`/vault/${id}`),
-  history: (id: string) => api.get<unknown[]>(`/vault/${id}/history`),
-  download: (id: string) => api.get<unknown>(`/vault/${id}/download`),
+  /** Journal d'accès et versions précédentes (`HistoryOut`). */
+  history: (id: string) => api.get<VaultHistoryDto>(`/vault/${id}/history`),
   addVersion: (id: string, documentId: string, expiresOn?: string) =>
-    api.post<unknown>(`/vault/${id}/versions`, { document_id: documentId, expires_on: expiresOn ?? null }),
+    api.post<VaultRecordDto>(`/vault/${id}/versions`, { document_id: documentId, expires_on: expiresOn ?? null }),
 };

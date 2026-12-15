@@ -8,7 +8,8 @@
       "developmentClient": true,
       "distribution": "internal",
       "env": {
-        "EXPO_PUBLIC_DATA_MODE": "demo"
+        "EXPO_PUBLIC_DATA_MODE": "api",
+        "EXPO_PUBLIC_API_URL": "https://app.bringomind.com"
       },
       "android": {
         "buildType": "apk"
@@ -23,14 +24,26 @@
     "preview": {
       "distribution": "internal",
       "env": {
-        "EXPO_PUBLIC_DATA_MODE": "demo"
+        "EXPO_PUBLIC_DATA_MODE": "api",
+        "EXPO_PUBLIC_API_URL": "https://app.bringomind.com"
       },
       "android": {
         "buildType": "apk"
       }
     },
+    "preview-api": {
+      "extends": "preview",
+      "env": {
+        "EXPO_PUBLIC_DATA_MODE": "api",
+        "EXPO_PUBLIC_API_URL": "https://app.bringomind.com"
+      }
+    },
     "production": {
-      "autoIncrement": true
+      "autoIncrement": true,
+      "env": {
+        "EXPO_PUBLIC_DATA_MODE": "api",
+        "EXPO_PUBLIC_API_URL": "https://app.bringomind.com"
+      }
     },
     "preview-simulator": {
       "extends": "preview",

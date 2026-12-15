@@ -11,7 +11,8 @@ export type TaskStatus = 'open' | 'done' | 'archived';
 export type TaskCategory = string;
 
 /** Catégorie proposée à l'écran (liste chargée depuis l'API). */
-export type CategoryOption = { code: TaskCategory; label: string; icon: string; custom: boolean };
+/** `code` = identifiant envoyé à l'API (`bills`, `home`… ou le nom d'une catégorie personnelle) ; `customId` sert à la renommer ou la supprimer. */
+export type CategoryOption = { code: TaskCategory; label: string; icon: string; custom: boolean; customId?: string | null };
 
 /** Regroupement de la liste, calculé à partir de l'échéance. */
 export type TaskGroup = 'late' | 'today' | 'upcoming' | 'done' | 'archived';
@@ -60,6 +61,8 @@ export type Task = {
   suggested: boolean;
   /** Version de la ligne côté serveur (verrouillage optimiste). */
   version: number;
+  /** Règle de répétition (RRULE, ex. « FREQ=DAILY ») ; absente : tâche ponctuelle. */
+  recurrenceRule?: string | null;
 };
 
 export type TaskDraft = {

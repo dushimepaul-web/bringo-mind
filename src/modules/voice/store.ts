@@ -1,4 +1,6 @@
-// État de l'assistant vocal : capacités renvoyées par GET /voice/capabilities.
+// État de l'assistant vocal : capacités renvoyées par GET /voice/capabilities,
+// et lecture à voix haute d'un message (POST /voice/speech + synthèse vocale de l'appareil).
+import * as Speech from 'expo-speech';
 import { useSyncExternalStore } from 'react';
 
 import { IS_DEMO } from '@/lib/config';
@@ -34,4 +36,17 @@ export async function syncVoiceCapabilities(): Promise<void> {
   } catch {
     emit({ capabilities: null, loaded: true });
   }
+}
+
+/** API-VOX-004 : lit un message à voix haute. Le serveur renvoie le texte (la voix est celle de l'appareil). */
+export async function speakMessage(messageId: string): Promise<string | null> {
+  const result = await voiceApi.speech(messageId);
+  const text = result?.text ?? null;
+  if (text) Speech.speak(text, { language: result.language || undefined });
+  return text;
+}
+
+/** Interrompt la lecture à voix haute. */
+export function stopSpeaking(): void {
+  Speech.stop();
 }

@@ -326,3 +326,89 @@ npx expo export --platform web
 3. Ajouter les services `tasks`, `calendar`, `reminders`, `documents`, `household`.
 4. Remplacer progressivement les données de démonstration par des hooks de chargement.
 5. Ajouter un état global minimal (session + foyer actif) sans introduire de dépendance lourde.
+
+---
+
+---
+
+# RAPPORT DE CONSOMMATION DES API — AUDIT COMPLET
+
+> **Ajouté le 24 novembre 2026.** Tout ce qui précède (sections 1 à 9) est la documentation d'origine.
+> **Le rapport commence ici**, à la section 10.
+
+---
+
+## 10. Rapport de consommation des API (audit complet)
+
+**Date :** 24 novembre 2026 · **Contrat :** 2.11.0 · **Périmètre :** les 227 routes utiles au mobile (`API_BACKEND.md`).
+
+Audit module par module : chaque route est vérifiée **consommée** (méthode de service + appel depuis un écran/store), **corrigée** (ajoutée pendant cet audit) ou **manquante** (bloquée par un drapeau ou un fournisseur).
+
+### 10.1 Vue d'ensemble
+
+| # | Module | Routes | Consommées | Manquantes | État |
+|---|---|---|---|---|---|
+| 0 | Démarrage | 3 | 2 | 1 | surveillance |
+| 1 | Authentification | 11 | 11 | 0 | ✅ |
+| 2 | Profil et compte | 25 | 25 | 0 | ✅ |
+| 3 | Tableau de bord | 5 | 5 | 0 | ✅ |
+| 4 | Tâches | 25 | 18 | 7 | IA non câblée |
+| 5 | Rappels | 10 | 10 | 0 | ✅ |
+| 5bis | Notifications | 12 | 8 | 4 | push bloqué |
+| 6 | Calendrier | 12 | 9 | 3 | drapeau désactivé |
+| 7 | Foyer | 20 | 20 | 0 | ✅ |
+| 8 | Documents | 40 | 40 | 0 | ✅ |
+| 9 | Assistant | 21 | 21 | 0 | ✅ |
+| 10 | Voix | 4 | 4 | 0 | ✅ |
+| 11 | Intégrations | 19 | 19 | 0 | ✅ |
+| 12 | Abonnement | 10 | 10 | 0 | ✅ |
+| 13 | Boîte de réception | 8 | 8 | 0 | ✅ |
+| 14 | Autres | 2 | 2 | 0 | ✅ |
+| | **Total** | **227** | **212** | **15** | |
+
+### 10.2 Routes manquantes (15)
+
+| Module | Route | Raison |
+|---|---|---|
+| 0 | `GET /health` | Supervision externe, jamais appelée par l'app (volontaire). |
+| 4 | `GET /planning/slots` | Planification intelligente (IA) — non câblée. |
+| 4 | `POST /tasks/{task_id}/breakdown` | Découpage IA en étapes — fournisseur IA à configurer. |
+| 4 | `GET /planning/priorities` | Score de priorité (IA) — non câblée. |
+| 4 | `POST /planning/priorities/suggestions` | Suggestions de priorité (IA) — non câblée. |
+| 4 | `GET /planning/priorities/suggestions` | Suggestions en attente — non câblée. |
+| 4 | `POST /planning/priorities/suggestions/{suggestion_id}` | Décision sur une suggestion — non câblée. |
+| 4 | `POST /planning/tasks/{task_id}/reschedule` | Replanification IA — non câblée. |
+| 5bis | `POST /notifications/push-devices` | Push mobile : `expo-notifications` + Firebase/FCM requis. |
+| 5bis | `DELETE /notifications/push-devices` | idem. |
+| 5bis | `GET /notifications/web-push/devices` | Web Push navigateur (interface web). |
+| 5bis | `DELETE /notifications/web-push/devices/{device_id}` | idem. |
+| 6 | `POST /events` | Événement externe — drapeau `calendar.external.enabled` désactivé. |
+| 6 | `PATCH /events/{event_id}` | idem. |
+| 6 | `POST /events/{event_id}/cancel` | idem. |
+
+### 10.3 Corrections apportées pendant l'audit
+
+| Module | Route | Correction |
+|---|---|---|
+| 2 | `GET /accounts/me/export` | `profileApi.exportNowPath()` + action `downloadNow()` + ligne « Télécharger mes données (JSON) » dans `PrivacyDataScreen`. |
+| 3 | `GET /planning/summary-preferences` | `dashboardApi.summaryPreferences()` + section « Préférences des synthèses » dans `BriefingScreen`. |
+| 3 | `PUT /planning/summary-preferences` | `dashboardApi.updateSummaryPreferences()` + sélecteurs heure/jour. |
+| 6 | `PUT /events/{event_id}/attendees/{attendee_id}` | `calendarApi.respondAttendee()` + `attendees` sur le modèle + gestion RSVP dans `EventDetailScreen`. |
+| 8 | `POST /documents` | `documentsApi.directUpload()` (multipart, en complément du flux 3 temps). |
+| 8 | `POST /documents/reauthenticate` | `documentsApi.reauthenticate()` + prompt mot de passe pour document sensible. |
+| 8 | `GET/PATCH/POST /extractions` (5 routes) | Service `extractions.service.ts` + écran « Revue des extractions » (`ExtractionReviewScreen`) + entrée depuis la boîte de réception. |
+| 9 | `POST /assistant/conversations/{id}/restore` | `assistantApi.restore()` + onglet « Supprimées » + bouton Restaurer. |
+| 9 | `POST /assistant/attachments` | `assistantApi.uploadAttachment()` + bouton Joindre (expo-document-picker). |
+| 9 | `GET /assistant/attachments/{id}/download` | `attachmentDownloadPath()` + téléchargement des pièces jointes. |
+| 9 | `DELETE /assistant/attachments/{id}` | `removeAttachment()` + suppression des pièces jointes. |
+| 10 | `POST /voice/speech` | `speakMessage()`/`stopSpeaking()` (expo-speech) + bouton « Lire à voix haute » dans `AssistantScreen`. |
+| 12 | `POST /subscriptions/checkout` | `subscriptionsApi.checkout()` + ouverture de la session de paiement (depuis `free`). |
+| 12 | `POST /subscriptions/portal` | `subscriptionsApi.portal()` + ouverture du portail de facturation. |
+| 12 | `GET /subscriptions/me/invoices/{invoice_id}/download` | `subscriptionsApi.invoiceDownload()` + téléchargement réel des factures. |
+
+### 10.4 Blocages restants (non corrigeables dans ce dépôt seul)
+
+1. **Planification intelligente (module 4, 7 routes)** — moteur IA : fournisseur IA à configurer côté backend + écrans à concevoir. Seul bloc de code métier réellement manquant.
+2. **Push mobile (module 5bis, 4 routes)** — dépend de `expo-notifications` (module natif non installé) et d'une configuration Firebase/FCM commune (point 3 de `API_BACKEND.md` §4).
+3. **Événements externes (module 6, 3 routes)** — drapeau `calendar.external.enabled` désactivé dans PLAA + OAuth fournisseur.
+4. **`/health` (module 0)** — endpoint de supervision, volontairement non appelé par l'app.

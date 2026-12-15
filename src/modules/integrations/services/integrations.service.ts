@@ -21,6 +21,7 @@ export type MailMessageDto = {
   category_id: string | null;
   importance: string | null;
   proposals: Record<string, unknown>[];
+  labels?: unknown[];
   excluded: boolean;
   archived_at: string | null;
 };
@@ -35,27 +36,35 @@ export type CalendarLinkDto = {
 };
 
 export const mailApi = {
-  authorize: (provider: 'gmail' | 'outlook') => api.get<{ url: string }>(`/mail/${provider}/authorize`),
+  /** URL d'autorisation OAuth ; `send` demande aussi le droit d'envoyer des e-mails. */
+  authorize: (provider: 'gmail' | 'outlook', send = false) => api.get<{ url: string }>(`/mail/${provider}/authorize`, { query: { send } }),
   accounts: () => api.get<MailAccountDto[]>('/mail/accounts'),
   removeAccount: (id: string) => api.delete(`/mail/accounts/${id}`),
   sync: (id: string) => api.post(`/mail/accounts/${id}/sync`),
-  messages: (query?: { q?: string; archived?: boolean; page?: number; page_size?: number }) =>
+  messages: (query?: { q?: string; account_id?: string; archived?: boolean; page?: number; page_size?: number }) =>
     api.get<{ items: MailMessageDto[]; total: number }>('/mail/messages', { query }),
   message: (id: string) => api.get<MailMessageDto>(`/mail/messages/${id}`),
-  archive: (id: string) => api.post(`/mail/messages/${id}/archive`),
-  exclude: (id: string) => api.post(`/mail/messages/${id}/exclude`),
-  removeMessage: (id: string) => api.delete(`/mail/messages/${id}`),
-  sendDraft: (accountId: string, to: string, subject: string, body: string) =>
-    api.post('/mail/drafts', { account_id: accountId, to, subject, body }),
-  acceptProposal: (messageId: string, index: number, proposal: Record<string, unknown>) =>
-    api.post(`/mail/messages/${messageId}/proposals/${index}/accept`, proposal),
+  /** Archiver / désarchiver (`FlagIn { value }`). */
+  archive: (id: string, value = true) => api.post<MailMessageDto>(`/mail/messages/${id}/archive`, { value }),
+  /** Exclure de l'analyse par l'IA (`FlagIn { value }`). */
+  exclude: (id: string, value = true) => api.post<MailMessageDto>(`/mail/messages/${id}/exclude`, { value }),
+  removeMessage: (id: string) => api.delete(`/mail/messages/${id}`, { query: { confirm: true } }),
+  /** Brouillon de réponse : crée une action à approuver (jamais envoyée sans accord). */
+  sendDraft: (accountId: string, to: string, subject: string, body: string, messageId?: string) =>
+    api.post<{ id: string; status: string }>('/mail/drafts', { account_id: accountId, to, subject, body, message_id: messageId ?? null }),
+  acceptProposal: (
+    messageId: string,
+    index: number,
+    proposal: { title?: string | null; date?: string | null; time?: string | null; duration_minutes?: number | null; calendar_link_id?: string | null } = {},
+  ) => api.post<Record<string, unknown>>(`/mail/messages/${messageId}/proposals/${index}/accept`, proposal),
   rejectProposal: (messageId: string, index: number) =>
     api.post(`/mail/messages/${messageId}/proposals/${index}/reject`),
 };
 
 export const calendarLinksApi = {
   authorize: (provider: string) => api.get<{ url: string }>(`/calendars/${provider}/authorize`),
-  providers: () => api.get<unknown[]>('/calendars/providers'),
+  /** Fournisseurs configurés sur le serveur (`ProvidersOut { google, microsoft }`). */
+  providers: () => api.get<{ google: boolean; microsoft: boolean }>('/calendars/providers'),
   list: () => api.get<CalendarLinkDto[]>('/calendars'),
   remove: (linkId: string) => api.delete(`/calendars/${linkId}`),
   sources: (linkId: string) => api.get<{ id: string; name: string; is_primary: boolean; selected: boolean }[]>(`/calendars/${linkId}/sources`),

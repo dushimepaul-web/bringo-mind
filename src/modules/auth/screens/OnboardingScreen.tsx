@@ -1,15 +1,17 @@
 // [Hors catalogue] - Onboarding | Module M01 Comptes et authentification | Phase S0
-import { router } from 'expo-router';
+import { router, useLocalSearchParams } from 'expo-router';
 import { useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { Icon } from '@/components/icon';
+import { IS_DEMO } from '@/lib/config';
 import { markOnboarded } from '@/lib/launch';
 import { DARK, LIGHT, useAppColors, type AppColors } from '@/constants/app-colors';
 import { FontFamily, Radius, Space } from '@/constants/design';
 
 import { ThemeToggle } from '@/components/theme-toggle';
 import { AuthBrand, AuthScreen, PrimaryButton } from '../components/auth-ui';
+import { completeOnboarding } from '../services/auth.service';
 
 const STEPS = [
   {
@@ -38,21 +40,31 @@ const STEPS = [
   },
 ];
 
-/** Fin de la présentation : on ne la remontrera plus sur cet appareil. */
-function finishOnboarding() {
+/**
+ * Fin de la présentation : on ne la remontrera plus sur cet appareil.
+ * Ouverte après la connexion (`account=1`, mode API) : on prévient aussi le serveur
+ * (POST /settings/onboarding/complete) puis on ouvre l'espace de la personne.
+ */
+function finishOnboarding(account: boolean) {
   void markOnboarded();
+  if (account && !IS_DEMO) {
+    void completeOnboarding().catch(() => undefined);
+    router.replace('/dashboard');
+    return;
+  }
   router.replace('/welcome');
 }
 
 export default function OnboardingScreen() {
   const { c, styles } = useLook();
   const [index, setIndex] = useState(0);
+  const account = useLocalSearchParams<{ account?: string }>().account === '1';
   const step = STEPS[index];
   const last = index === STEPS.length - 1;
 
   const next = () => {
     if (last) {
-      finishOnboarding();
+      finishOnboarding(account);
       return;
     }
     setIndex((value) => value + 1);
@@ -90,7 +102,7 @@ export default function OnboardingScreen() {
           <Pressable
             style={({ pressed }) => [styles.skip, pressed && styles.pressed]}
             accessibilityRole="button"
-            onPress={() => finishOnboarding()}>
+            onPress={() => finishOnboarding(account)}>
             <Text style={styles.skipText}>Passer</Text>
           </Pressable>
         </View>

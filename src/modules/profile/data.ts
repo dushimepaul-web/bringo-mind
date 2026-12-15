@@ -47,9 +47,11 @@ export function timezoneOptions(current: string): { key: string; title: string; 
 }
 
 export const DATE_FORMATS = [
-  { key: 'dmy', label: 'JJ/MM/AAAA', sample: '14/05/2024' },
-  { key: 'mdy', label: 'MM/JJ/AAAA', sample: '05/14/2024' },
-  { key: 'ymd', label: 'AAAA-MM-JJ', sample: '2024-05-14' },
+  // Valeurs exactes attendues par PATCH /settings (formats.date_format) : sinon 422 (vérifié en direct).
+  { key: 'dd/MM/yyyy', label: 'JJ/MM/AAAA', sample: '14/05/2024' },
+  { key: 'MM/dd/yyyy', label: 'MM/JJ/AAAA', sample: '05/14/2024' },
+  { key: 'yyyy-MM-dd', label: 'AAAA-MM-JJ', sample: '2024-05-14' },
+  { key: 'd MMM yyyy', label: 'J mois AAAA', sample: '14 mai 2024' },
 ];
 
 export const TIME_FORMATS = [
@@ -80,7 +82,7 @@ export const THEMES = [
 export const TEXT_SIZES = [
   { key: 'normal', label: 'Normal' },
   { key: 'large', label: 'Grand' },
-  { key: 'xlarge', label: 'Très grand' },
+  { key: 'x-large', label: 'Très grand' },
 ];
 
 export const CALENDAR_VIEWS = [

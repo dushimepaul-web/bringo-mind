@@ -256,6 +256,24 @@ export default function TaskListScreen() {
             }}
           />
         ))}
+        <SheetOption
+          icon="label"
+          label="Gérer les catégories"
+          hint="Créer, renommer ou supprimer vos catégories"
+          onPress={() => {
+            setViewSheet(false);
+            router.push('/tasks/categories');
+          }}
+        />
+        <SheetOption
+          icon="delete"
+          label="Corbeille"
+          hint="Restaurer une tâche supprimée"
+          onPress={() => {
+            setViewSheet(false);
+            router.push('/tasks/trash');
+          }}
+        />
       </BottomSheet>
 
       <BottomSheet visible={menuTask !== null} title={menuTask?.title ?? ''} onClose={() => setMenuTask(null)}>

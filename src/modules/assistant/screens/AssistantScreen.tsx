@@ -3,6 +3,7 @@
 // Kora aide sans décider à la place : chaque proposition ouvre le vrai formulaire, prérempli, à valider.
 import { router } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
+import * as DocumentPicker from 'expo-document-picker';
 import { useEffect, useRef, useState } from 'react';
 import {
   KeyboardAvoidingView,
@@ -22,10 +23,12 @@ import { TURQUOISE } from '@/components/rings';
 import { BottomSheet, Chip, SheetOption, UndoToast } from '@/components/ui/kit';
 import { DARK, LIGHT, useAppColors, type AppColors } from '@/constants/app-colors';
 import { FontFamily, Radius } from '@/constants/design';
+import { downloadAuthenticated, userMessage } from '@/lib/api';
 import { IS_DEMO } from '@/lib/config';
 import { formatTime } from '@/lib/demo-dates';
 
-import { QUICK_QUESTIONS, type ActionCard } from '../data';
+import { QUICK_QUESTIONS, type ActionCard, type Attachment } from '../data';
+import { assistantApi } from '../services/assistant.service';
 import { newAssistantConversation, sendAssistantMessage, syncAssistant, useAssistant } from '../store';
 
 /** Couleurs des propositions, en clair et en sombre. */
@@ -52,6 +55,8 @@ export default function AssistantScreen() {
   const [draft, setDraft] = useState('');
   const [menu, setMenu] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
+  const [pending, setPending] = useState<Attachment[]>([]);
+  const [uploading, setUploading] = useState(false);
   const scrollRef = useRef<ScrollViewInstance>(null);
 
   useEffect(() => {
@@ -61,8 +66,50 @@ export default function AssistantScreen() {
   const ask = (text: string) => {
     const clean = text.trim();
     if (!clean || busy) return;
+    const ids = pending.map((entry) => entry.id);
     setDraft('');
-    void sendAssistantMessage(clean);
+    setPending([]);
+    void sendAssistantMessage(clean, ids.length ? ids : undefined);
+  };
+
+  const attach = async () => {
+    if (IS_DEMO) {
+      setToast('Démo : choisir un document à montrer à Kora');
+      return;
+    }
+    setUploading(true);
+    try {
+      const result = await DocumentPicker.getDocumentAsync({
+        type: ['application/pdf', 'image/*'],
+        multiple: false,
+        copyToCacheDirectory: true,
+      });
+      if (result.canceled || !result.assets?.length) return;
+      const asset = result.assets[0];
+      const attachment = await assistantApi.uploadAttachment({
+        uri: asset.uri,
+        name: asset.name,
+        mimeType: asset.mimeType ?? (asset.name.toLowerCase().endsWith('.pdf') ? 'application/pdf' : 'image/jpeg'),
+      });
+      setPending((list) => [...list, { id: attachment.id, name: attachment.file_name, mimeType: attachment.mime_type }]);
+      setToast(`Pièce jointe prête : ${attachment.file_name}`);
+    } catch (error) {
+      setToast(userMessage(error));
+    } finally {
+      setUploading(false);
+    }
+  };
+
+  const downloadAttachment = (attachment: Attachment) => {
+    setToast('Téléchargement…');
+    void downloadAuthenticated(assistantApi.attachmentDownloadPath(attachment.id), attachment.name)
+      .then((where) => setToast(`Enregistré : ${where.split('/').pop()}`))
+      .catch((error: unknown) => setToast(userMessage(error)));
+  };
+
+  const removeAttachment = (attachment: Attachment) => {
+    void assistantApi.removeAttachment(attachment.id).catch(() => undefined);
+    setToast('Pièce jointe supprimée');
   };
 
   const hasDraft = draft.trim().length > 0;
@@ -114,6 +161,14 @@ export default function AssistantScreen() {
                 <View style={styles.meBubble}>
                   <Text style={styles.meText}>{message.text}</Text>
                 </View>
+                {message.attachments?.map((attachment) => (
+                  <AttachmentRow
+                    key={attachment.id}
+                    attachment={attachment}
+                    onDownload={() => downloadAttachment(attachment)}
+                    onDelete={() => removeAttachment(attachment)}
+                  />
+                ))}
                 <Text style={styles.time}>{formatTime(message.at)}</Text>
               </View>
             ) : (
@@ -129,7 +184,26 @@ export default function AssistantScreen() {
                     {message.cards?.map((card) => (
                       <Card key={card.id} card={card} />
                     ))}
-                    <Text style={styles.time}>Kora · {formatTime(message.at)}</Text>
+                    {message.attachments?.map((attachment) => (
+                      <AttachmentRow
+                        key={attachment.id}
+                        attachment={attachment}
+                        onDownload={() => downloadAttachment(attachment)}
+                        onDelete={() => removeAttachment(attachment)}
+                      />
+                    ))}
+                    <View style={styles.timeRow}>
+                      <Text style={styles.time}>Kora · {formatTime(message.at)}</Text>
+                      {!IS_DEMO ? (
+                        <Pressable
+                          hitSlop={8}
+                          onPress={() => router.push({ pathname: '/voice', params: { speech: message.id } })}
+                          accessibilityRole="button"
+                          accessibilityLabel="Lire à voix haute">
+                          <Icon name="volume_up" size={16} color={c.muted} />
+                        </Pressable>
+                      ) : null}
+                    </View>
                   </View>
                 </View>
               </View>
@@ -156,12 +230,31 @@ export default function AssistantScreen() {
               <Chip key={question.label} label={question.label} icon={question.icon} onPress={() => ask(question.label)} />
             ))}
           </ScrollView>
+          {pending.length ? (
+            <View style={styles.pendingRow}>
+              {pending.map((entry) => (
+                <Pressable
+                  key={entry.id}
+                  style={styles.pendingChip}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Retirer ${entry.name}`}
+                  onPress={() => setPending((list) => list.filter((item) => item.id !== entry.id))}>
+                  <Icon name="attachment" size={14} color={c.link} />
+                  <Text style={styles.pendingText} numberOfLines={1}>
+                    {entry.name}
+                  </Text>
+                  <Icon name="close" size={14} color={c.muted} />
+                </Pressable>
+              ))}
+            </View>
+          ) : null}
           <View style={styles.inputRow}>
             <Pressable
-              style={({ pressed }) => [styles.attach, pressed && styles.pressed]}
+              style={({ pressed }) => [styles.attach, (pressed || uploading) && styles.pressed]}
               accessibilityRole="button"
               accessibilityLabel="Joindre un document"
-              onPress={() => setToast('Démo : choisir un document à montrer à Kora')}>
+              disabled={uploading}
+              onPress={() => void attach()}>
               <Icon name="add" size={26} color={c.text} />
             </Pressable>
             <View style={styles.input}>
@@ -197,6 +290,8 @@ export default function AssistantScreen() {
             newAssistantConversation();
           }}
         />
+        <SheetOption icon="forum" label="Mes conversations" hint="Reprendre, renommer, archiver" onPress={() => { setMenu(false); router.push('/assistant/conversations'); }} />
+        <SheetOption icon="fact_check" label="Actions à valider" hint="Propositions de Kora en attente" onPress={() => { setMenu(false); router.push('/assistant/actions'); }} />
       </BottomSheet>
 
       {toast ? <UndoToast key={toast} text={toast} onHide={() => setToast(null)} bottom={150} /> : null}
@@ -231,6 +326,25 @@ function Card({ card }: { card: ActionCard }) {
   );
 }
 
+/** Pièce jointe d'un message : nom, télécharger, supprimer. */
+function AttachmentRow({ attachment, onDownload, onDelete }: { attachment: Attachment; onDownload: () => void; onDelete: () => void }) {
+  const { c, styles } = useLook();
+  return (
+    <View style={styles.attachmentRow}>
+      <Icon name="attachment" size={16} color={c.muted} />
+      <Text style={styles.attachmentName} numberOfLines={1}>
+        {attachment.name}
+      </Text>
+      <Pressable hitSlop={8} onPress={onDownload} accessibilityRole="button" accessibilityLabel={`Télécharger ${attachment.name}`}>
+        <Icon name="download" size={18} color={c.link} />
+      </Pressable>
+      <Pressable hitSlop={8} onPress={onDelete} accessibilityRole="button" accessibilityLabel={`Supprimer ${attachment.name}`}>
+        <Icon name="delete" size={18} color={c.error} />
+      </Pressable>
+    </View>
+  );
+}
+
 function makeStyles(c: AppColors) {
   return StyleSheet.create({
     safe: { flex: 1, backgroundColor: c.page },
@@ -258,6 +372,52 @@ function makeStyles(c: AppColors) {
     scopeHint: { fontFamily: FontFamily.body, fontSize: 13, lineHeight: 17, color: c.muted, textAlign: 'center' },
     content: { width: '100%', maxWidth: 560, alignSelf: 'center', paddingHorizontal: 16, paddingTop: 14, paddingBottom: 16, gap: 14 },
     time: { fontFamily: FontFamily.body, fontSize: 13, lineHeight: 17, color: c.muted, marginTop: 4 },
+    timeRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 8,
+    },
+    attachmentRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 8,
+      paddingHorizontal: 12,
+      paddingVertical: 8,
+      borderRadius: 12,
+      backgroundColor: c.card,
+      borderWidth: 1,
+      borderColor: c.border,
+    },
+    attachmentName: {
+      flex: 1,
+      minWidth: 0,
+      fontFamily: FontFamily.bodyMedium,
+      fontSize: 13,
+      lineHeight: 18,
+      color: c.text,
+    },
+    pendingRow: {
+      flexDirection: 'row',
+      flexWrap: 'wrap',
+      gap: 8,
+      paddingHorizontal: 12,
+    },
+    pendingChip: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 6,
+      paddingHorizontal: 10,
+      paddingVertical: 6,
+      borderRadius: 14,
+      backgroundColor: c.soft,
+    },
+    pendingText: {
+      maxWidth: 160,
+      fontFamily: FontFamily.bodyMedium,
+      fontSize: 13,
+      lineHeight: 18,
+      color: c.text,
+    },
     meWrap: { alignItems: 'flex-end' },
     meBubble: { maxWidth: '85%', paddingHorizontal: 14, paddingVertical: 10, borderRadius: 20, borderBottomRightRadius: 6, backgroundColor: c.solid },
     meText: { fontFamily: FontFamily.body, fontSize: 15, lineHeight: 21, color: c.solidText },

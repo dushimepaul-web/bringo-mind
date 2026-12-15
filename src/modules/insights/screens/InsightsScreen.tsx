@@ -35,6 +35,9 @@ export default function InsightsScreen() {
       <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
         <Text style={styles.title}>Tableau</Text>
         <Text style={styles.subtitle}>Votre semaine en un coup d’œil</Text>
+        <Pressable style={styles.button} accessibilityRole="button" onPress={() => router.push('/insights/reports')}>
+          <Text style={styles.buttonText}>Exports, vues et envois planifiés →</Text>
+        </Pressable>
 
         <View style={[styles.card, styles.weekCard]}>
           <ProgressRing size={110} stroke={13} progress={insights.progress} track={c.track}>

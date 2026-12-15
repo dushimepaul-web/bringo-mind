@@ -11,6 +11,7 @@ import {
   type ScrollViewInstance,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
+import * as WebBrowser from "expo-web-browser";
 
 import { BrandLogo } from "@/components/brand-logo";
 import { Icon } from "@/components/icon";
@@ -31,6 +32,7 @@ import {
   type AppColors,
 } from "@/constants/app-colors";
 import { FontFamily, Radius, Space } from "@/constants/design";
+import { userMessage } from "@/lib/api";
 import { IS_DEMO } from "@/lib/config";
 
 import { billingActions, syncBilling, useBilling } from "../store";
@@ -63,6 +65,15 @@ export default function SubscriptionScreen() {
   const close = () => setSheet(null);
   const change = typeof sheet === "object" && sheet ? sheet.change : null;
   const invoices = allInvoices ? billing.invoices : billing.invoices.slice(0, 3);
+
+  // Ouvre une URL renvoyée par le serveur (paiement, portail, facture) dans le navigateur.
+  const openUrl = (promise: Promise<{ url?: string }>) => {
+    void promise
+      .then((result) => {
+        if (result?.url) return WebBrowser.openBrowserAsync(result.url);
+      })
+      .catch((error: unknown) => setToast({ text: userMessage(error) }));
+  };
 
   return (
     <SafeAreaView style={kitStyles.safe} edges={["top"]}>
@@ -255,11 +266,7 @@ export default function SubscriptionScreen() {
                   style={({ pressed }) => [styles.row, pressed && styles.pressed]}
                   accessibilityRole="button"
                   accessibilityLabel={`Télécharger la facture de ${invoice.month}`}
-                  onPress={() =>
-                    setToast({
-                      text: `Facture du ${invoice.date} téléchargée`,
-                    })
-                  }
+                  onPress={() => openUrl(billingActions.downloadInvoice(invoice.id))}
                 >
                   <View style={styles.flex}>
                     <Text style={styles.rowTitle}>{invoice.month}</Text>
@@ -349,12 +356,16 @@ export default function SubscriptionScreen() {
           icon="check"
           onPress={() => {
             if (!change) return;
-            void billingActions.change(change);
             setPicked(null);
             close();
-            setToast({
-              text: `Offre ${plans.find((p) => p.code === change)?.name ?? ""} choisie`,
-            });
+            if (current === "free") {
+              openUrl(billingActions.checkout(change));
+            } else {
+              void billingActions
+                .change(change)
+                .then(() => setToast({ text: `Offre ${plans.find((p) => p.code === change)?.name ?? ""} choisie` }))
+                .catch((error: unknown) => setToast({ text: userMessage(error) }));
+            }
           }}
         />
         <SecondaryButton label="Garder mon offre" onPress={close} />
@@ -414,9 +425,7 @@ export default function SubscriptionScreen() {
           icon="open_in_new"
           onPress={() => {
             close();
-            setToast({
-              text: "Ouverture de la page de paiement sécurisée",
-            });
+            openUrl(billingActions.portal());
           }}
         />
         <SecondaryButton label="Plus tard" onPress={close} />

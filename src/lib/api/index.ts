@@ -9,5 +9,6 @@ export {
   userMessage,
 } from './errors';
 export type { ApiErrorCode, FieldError } from './errors';
-export { getAll, getPage, pollJob, uploadDocument } from './helpers';
+export { absoluteUrl, getAll, getPage, pollJob, uploadDocument } from './helpers';
 export type { JobState, ListParams, Page, Pagination } from './helpers';
+export { downloadAuthenticated } from './download';

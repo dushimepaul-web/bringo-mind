@@ -7,6 +7,8 @@
  */
 import { CryptoDigestAlgorithm, digest } from 'expo-crypto';
 
+import { API_URL } from '@/lib/config';
+
 import { apiRequest, apiRequestEnvelope, type RequestOptions } from './client';
 import { NetworkError } from './errors';
 
@@ -109,6 +111,16 @@ type ConfirmedOut = {
   duplicate: boolean;
 };
 
+/**
+ * Le serveur renvoie certaines URL signées en chemin relatif (« /api/v1/documents/files/… »,
+ * « /api/v1/documents/uploads/…/content »). Sur iOS / Android, fetch, le navigateur intégré et la feuille
+ * de partage exigent une URL complète : on la préfixe avec l'hôte de l'API.
+ */
+export function absoluteUrl(url: string): string {
+  if (/^https?:\/\//i.test(url)) return url;
+  return `${API_URL}${url.startsWith('/') ? '' : '/'}${url}`;
+}
+
 function toHex(buffer: ArrayBuffer): string {
   return Array.from(new Uint8Array(buffer), (byte) => byte.toString(16).padStart(2, '0')).join('');
 }
@@ -134,7 +146,9 @@ export async function uploadDocument(file: {
     body: { file_name: file.name, mime_type: file.mimeType, size_bytes: bytes.byteLength, sha256, ...file.extra },
   });
 
-  const put = await fetch(init.upload_url, {
+  // Le serveur renvoie un chemin relatif (« /api/v1/documents/uploads/{id}/content?expires=…&signature=… ») :
+  // sur iOS / Android, fetch exige une URL complète, on la préfixe avec l'hôte de l'API.
+  const put = await fetch(absoluteUrl(init.upload_url), {
     method: 'PUT',
     headers: { 'Content-Type': file.mimeType },
     body: blob,

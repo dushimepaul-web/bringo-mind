@@ -10,16 +10,18 @@ import { sessionStore } from '@/lib/session';
 
 import { monthGrid } from './data';
 import { calendarApi, toEvent, toHouseholdEvent, type HouseholdInfo } from './services/calendar.service';
-import type { CalendarEvent, EventDraft, TaskDeadline } from './types';
+import type { AttendeeResponse, CalendarEvent, EventDraft, TaskDeadline } from './types';
 
 type Snapshot = {
+  /** Heures de travail en minutes depuis minuit [début, fin] (créneaux libres proposés). */
+  workHours: [number, number];
   events: CalendarEvent[];
   deadlines: TaskDeadline[];
   household: HouseholdInfo | null;
   flash: { text: string; undo?: () => void } | null;
 };
 
-const EMPTY: Snapshot = { events: [], deadlines: [], household: null, flash: null };
+const EMPTY: Snapshot = { workHours: [8 * 60, 20 * 60], events: [], deadlines: [], household: null, flash: null };
 
 let state: Snapshot = EMPTY;
 const listeners = new Set<() => void>();
@@ -77,11 +79,24 @@ function remote<T>(call: () => Promise<T>, onSuccess: (result: T) => void, rollb
     });
 }
 
+/** « 08:00 » → 480. */
+function toMinutes(value: string | undefined, fallback: number): number {
+  if (!value) return fallback;
+  const [hours, minutes] = value.split(':').map(Number);
+  return Number.isFinite(hours) ? hours * 60 + (Number.isFinite(minutes) ? minutes : 0) : fallback;
+}
+
+export function applyWorkHours(dto: { work_start: string; work_end: string } | null) {
+  if (!dto) return;
+  emit({ workHours: [toMinutes(dto.work_start, 8 * 60), toMinutes(dto.work_end, 20 * 60)] });
+}
+
 async function ensureHousehold(): Promise<HouseholdInfo | null> {
   if (!householdLoaded) {
-    const household = await calendarApi.household();
+    const [household, hours] = await Promise.all([calendarApi.household(), calendarApi.workHours().catch(() => null)]);
     householdLoaded = true;
     emit({ household });
+    applyWorkHours(hours);
   }
   return state.household;
 }
@@ -139,7 +154,7 @@ export async function ensureEvent(id: string | undefined): Promise<void> {
 export async function loadEventReminder(id: string | undefined): Promise<void> {
   const event = id ? find(id) : undefined;
   if (!event || event.id.startsWith('local-') || event.source === 'external') return;
-  const reminder = await calendarApi.reminder(event.id);
+  const reminder = await calendarApi.reminder(event.id, event.start);
   update(event.id, { reminder });
 }
 
@@ -186,6 +201,7 @@ export const eventActions = {
       shared: Boolean(household),
       householdId: household?.id ?? null,
       members: household ? household.members : draft.members,
+      attendees: [],
       cancelled: false,
       readOnly: false,
       version: 1,
@@ -232,6 +248,19 @@ export const eventActions = {
       },
       (event) => replace(id, event),
       () => update(id, before),
+    );
+  },
+  /** Réponse d'un participant (organisateur) : mise à jour optimiste, puis envoi. */
+  respondAttendee(id: string, attendeeId: string, response: AttendeeResponse) {
+    const before = find(id);
+    if (!before) return;
+    update(id, {
+      attendees: before.attendees.map((attendee) => (attendee.id === attendeeId ? { ...attendee, response } : attendee)),
+    });
+    remote(
+      () => calendarApi.respondAttendee(id, attendeeId, response),
+      () => undefined,
+      () => update(id, { attendees: before.attendees }),
     );
   },
   setFlash(flash: Snapshot['flash']) {

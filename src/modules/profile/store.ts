@@ -4,10 +4,11 @@
 // et le verrouillage restent des réglages de l'appareil.
 import { useSyncExternalStore } from 'react';
 
-import { userMessage } from '@/lib/api';
+import { downloadAuthenticated, userMessage } from '@/lib/api';
 import { appLock } from '@/lib/app-lock';
 import { sessionStore, type SessionUser } from '@/lib/session';
 import { getThemeMode, setThemeMode, subscribeTheme, type ThemeMode } from '@/lib/theme';
+import { setHapticsEnabled } from '@/lib/haptics';
 
 import { CONSENT_META } from './data';
 import {
@@ -59,6 +60,8 @@ type Snapshot = {
   fallbackCode: boolean;
   lockDelay: LockDelay;
   twoFactor: boolean;
+  /** Codes de secours encore utilisables (null : inconnu). */
+  recoveryCodesLeft: number | null;
   sessions: DeviceSession[];
   consents: Consent[];
   deletionAt: Date | null;
@@ -90,7 +93,7 @@ function initialState(): Snapshot {
     preferences: {
       language: me?.locale ?? 'fr',
       timezone: me?.timezone ?? 'UTC',
-      dateFormat: 'dmy',
+      dateFormat: 'dd/MM/yyyy',
       timeFormat: '24h',
       currency: me?.currency ?? 'EUR',
       weekStart: 'monday',
@@ -108,6 +111,7 @@ function initialState(): Snapshot {
     fallbackCode: true,
     lockDelay: '1min',
     twoFactor: Boolean(me?.mfa_enabled),
+    recoveryCodesLeft: null,
     sessions: [],
     consents: [],
     deletionAt: null,
@@ -149,6 +153,14 @@ subscribeTheme(() => {
   if (state.preferences.theme !== theme) emit({ preferences: { ...state.preferences, theme } });
 });
 
+// Le verrouillage biométrique est réglé depuis l'écran Profil, mais aussi repris au démarrage (SecureStore).
+appLock.subscribe(() => {
+  const config = appLock.getConfig();
+  if (state.biometric !== config.enabled || state.lockDelay !== config.delay) {
+    emit({ biometric: config.enabled, lockDelay: config.delay });
+  }
+});
+
 export function useProfileState(): Snapshot {
   return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
 }
@@ -170,7 +182,7 @@ function preferencesFrom(settings: SettingsDto): Partial<Preferences> {
     language: settings.locale,
     timezone: settings.timezone,
     currency: settings.currency,
-    dateFormat: pick(formats.date_format, 'dmy'),
+    dateFormat: pick(formats.date_format, 'dd/MM/yyyy'),
     timeFormat: pick(formats.time_format, '24h'),
     weekStart: formats.first_day_of_week === 'sunday' ? 'sunday' : 'monday',
     textSize: settings.accessibility?.text_size ?? 'normal',
@@ -235,17 +247,19 @@ function latestExport(requests: PrivacyRequestDto[]): PrivacyRequestDto | null {
 
 /** Charge compte, réglages, sessions, consentements et demandes RGPD. */
 export async function syncProfile(): Promise<void> {
-  const [me, settings, consents, sessions, requests] = await Promise.all([
+  const [me, settings, consents, sessions, requests, mfa] = await Promise.all([
     profileApi.me(),
     settingsApi.get(),
     privacyApi.consents().catch(() => null),
     profileApi.sessions().catch(() => null),
     privacyApi.requests().catch(() => null),
+    profileApi.mfaStatus().catch(() => null),
   ]);
   emit({
     loaded: true,
     user: userFrom(me),
     twoFactor: Boolean(me.mfa_enabled),
+    recoveryCodesLeft: mfa ? mfa.recovery_codes_left : state.recoveryCodesLeft,
     preferences: { ...state.preferences, ...preferencesFrom(settings) },
     settingsVersion: settings.version,
     ...(consents ? { consents: consents.map(toConsent) } : {}),
@@ -259,6 +273,7 @@ export const profileActions = {
     const before = state.preferences;
     emit({ preferences });
     setThemeMode(preferences.theme as ThemeMode);
+    setHapticsEnabled(preferences.haptics);
     remote(
       () =>
         settingsApi.update({
@@ -273,7 +288,11 @@ export const profileActions = {
           },
           accessibility: { text_size: preferences.textSize, reduced_motion: preferences.reduceMotion ? 'reduce' : 'no-preference' },
         }),
-      (settings) => emit({ preferences: { ...state.preferences, ...preferencesFrom(settings) }, settingsVersion: settings.version }),
+      (settings) => {
+        emit({ preferences: { ...state.preferences, ...preferencesFrom(settings) }, settingsVersion: settings.version });
+        // Langue, fuseau et devise du compte : l'en-tête Accept-Language suit la nouvelle langue.
+        void profileApi.me().then((me) => sessionStore.setUser(me)).catch(() => undefined);
+      },
       () => emit({ preferences: before }),
     );
   },
@@ -296,8 +315,20 @@ export const profileActions = {
   /** … 2. code à 6 chiffres ; renvoie les codes de secours. */
   async enableTwoFactor(code: string): Promise<string[]> {
     const result = await profileApi.mfaEnable(code);
-    emit({ twoFactor: true });
+    emit({ twoFactor: true, recoveryCodesLeft: result.recovery_codes?.length ?? null });
     return result.recovery_codes ?? [];
+  },
+  /** Nouveaux codes de secours (code de l'application d'authentification requis). */
+  async regenerateRecoveryCodes(code: string): Promise<string[]> {
+    const codes = (await profileApi.regenerateRecoveryCodes(code)) ?? [];
+    emit({ recoveryCodesLeft: codes.length });
+    return codes;
+  },
+  /** Déconnecte tous les autres appareils ; seule la session actuelle reste. */
+  signOutOthers() {
+    const previous = state.sessions;
+    emit({ sessions: state.sessions.filter((session) => session.current) });
+    remote(() => profileApi.revokeOtherSessions(), undefined, () => emit({ sessions: previous }));
   },
   async disableTwoFactor(password: string): Promise<void> {
     await profileApi.mfaDisable(password);
@@ -334,6 +365,12 @@ export const profileActions = {
       () => emit({ consents: previous }),
     );
   },
+  /** Télécharge l'archive d'un export prêt ; renvoie l'emplacement du fichier. */
+  downloadExport: async (requestId: string): Promise<string> =>
+    downloadAuthenticated(privacyApi.exportDownloadPath(requestId), `bringomind-export-${new Date().toISOString().slice(0, 10)}.zip`),
+  /** Export JSON immédiat de toutes les données (droit à la portabilité). */
+  downloadNow: async (): Promise<string> =>
+    downloadAuthenticated(profileApi.exportNowPath(), `bringomind-export-${new Date().toISOString().slice(0, 10)}.json`),
   /** Export de toutes les données (archive préparée par le serveur). */
   async requestExport(): Promise<PrivacyRequestDto> {
     const request = await privacyApi.requestExport();

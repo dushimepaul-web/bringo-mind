@@ -21,7 +21,7 @@ import { formatLongDay } from '@/lib/demo-dates';
 import { LANGUAGES } from '../data';
 import { initialsOf, profileActions, syncProfile, useProfileState } from '../store';
 
-type Sheet = 'logout' | 'password' | 'mfaSetup' | 'mfaCodes' | 'twoFactorOff' | 'sessions' | 'demo' | 'launch' | null;
+type Sheet = 'logout' | 'password' | 'mfaSetup' | 'mfaCodes' | 'mfaRegen' | 'twoFactorOff' | 'sessions' | 'demo' | 'launch' | null;
 
 /** Réglages trouvables par la recherche. */
 const SEARCH_INDEX: { title: string; keywords: string; icon: string; tint: string; href: Href }[] = [
@@ -32,7 +32,8 @@ const SEARCH_INDEX: { title: string; keywords: string; icon: string; tint: strin
   { title: 'Affichage', keywords: 'thème sombre clair taille texte calendrier', icon: 'palette', tint: '#E0518E', href: '/profile/preferences' },
   { title: 'Notifications', keywords: 'alertes silence canaux e-mail push', icon: 'notifications', tint: '#E5484D', href: '/notifications/settings' },
   { title: 'Connexions externes', keywords: 'google gmail outlook calendrier messagerie', icon: 'cable', tint: '#0CA07C', href: '/integrations' },
-  { title: 'Bringo Mind Premium', keywords: 'abonnement facture paiement', icon: 'workspace_premium', tint: '#E0A100', href: '/billing' },
+  { title: 'Abonnement', keywords: 'abonnement facture paiement', icon: 'workspace_premium', tint: '#E0A100', href: '/billing' },
+  { title: 'Devises et traduction', keywords: 'convertir devise taux change traduire traduction langue', icon: 'currency_exchange', tint: '#0CA07C', href: '/profile/tools' },
   { title: 'Confidentialité et données', keywords: 'consentement export suppression compte rgpd', icon: 'shield', tint: '#1D5ED0', href: '/profile/privacy' },
   { title: 'Aide et support', keywords: 'question contact faq', icon: 'help', tint: '#6B7280', href: '/support' },
 ];
@@ -41,7 +42,7 @@ export default function ProfileSettingsScreen() {
   const { c, styles } = useLook();
   const { signOut } = useSession();
   const kitStyles = useKitStyles();
-  const { preferences, user, biometric, twoFactor, sessions, deletionAt, flash } = useProfileState();
+  const { preferences, user, biometric, twoFactor, recoveryCodesLeft, sessions, deletionAt, flash } = useProfileState();
   const fullName = `${user.firstName} ${user.lastName}`.trim();
   const [sheet, setSheet] = useState<Sheet>(null);
   const [toast, setToast] = useState<{ text: string; undo?: () => void } | null>(null);
@@ -54,6 +55,7 @@ export default function ProfileSettingsScreen() {
   const [code, setCode] = useState('');
   const [mfaSecret, setMfaSecret] = useState<string | null>(null);
   const [recoveryCodes, setRecoveryCodes] = useState<string[]>([]);
+  const [regenerated, setRegenerated] = useState(false);
   const [busy, setBusy] = useState(false);
   const [sheetError, setSheetError] = useState<string | null>(null);
 
@@ -68,7 +70,10 @@ export default function ProfileSettingsScreen() {
 
   // Lien « Changer mon mot de passe » depuis un autre écran.
   useEffect(() => {
-    if (open === 'password') openSheet('password');
+    if (open !== 'password') return;
+    // Différé : pas de setState synchrone dans l'effet (règle react-hooks/set-state-in-effect).
+    const timer = setTimeout(() => openSheet('password'), 0);
+    return () => clearTimeout(timer);
   }, [open]);
 
   /** Lance une action d'une feuille : erreur affichée dans la feuille, sinon fermeture. */
@@ -244,6 +249,15 @@ export default function ProfileSettingsScreen() {
               />
             }
           />
+          {twoFactor ? (
+            <SettingsRow
+              icon="key"
+              tint="#0FB5A3"
+              title="Codes de secours"
+              subtitle={recoveryCodesLeft !== null ? `${recoveryCodesLeft} code${recoveryCodesLeft > 1 ? 's' : ''} restant${recoveryCodesLeft > 1 ? 's' : ''}` : undefined}
+              onPress={() => openSheet('mfaRegen')}
+            />
+          ) : null}
           <SettingsRow
             icon="devices"
             tint="#5B5BD6"
@@ -294,8 +308,9 @@ export default function ProfileSettingsScreen() {
 
 
         <SettingsSection title="Abonnement et aide" icon="workspace_premium">
-          <SettingsRow first icon="workspace_premium" tint="#E0A100" title="Bringo Mind Premium" onPress={() => router.push('/billing')} />
+          <SettingsRow first icon="workspace_premium" tint="#E0A100" title="Abonnement" onPress={() => router.push('/billing')} />
           <SettingsRow icon="shield" tint="#1D5ED0" title="Confidentialité et données" onPress={() => router.push('/profile/privacy')} />
+          <SettingsRow icon="currency_exchange" tint="#0CA07C" title="Devises et traduction" onPress={() => router.push('/profile/tools')} />
           <SettingsRow icon="help" tint="#6B7280" title="Aide et support" onPress={() => router.push('/support')} />
         </SettingsSection>
 
@@ -479,7 +494,7 @@ export default function ProfileSettingsScreen() {
       {/* Codes de secours : affichés une seule fois */}
       <BottomSheet
         visible={sheet === 'mfaCodes'}
-        title="Double authentification activée"
+        title={regenerated ? 'Nouveaux codes de secours' : 'Double authentification activée'}
         subtitle="Notez ces codes de secours et gardez-les en lieu sûr : chacun permet une connexion si vous perdez votre téléphone. Ils ne seront plus affichés."
         onClose={() => setSheet(null)}>
         <View style={styles.secretBox}>
@@ -492,9 +507,45 @@ export default function ProfileSettingsScreen() {
           icon="check"
           onPress={() => {
             setRecoveryCodes([]);
+            setRegenerated(false);
             setSheet(null);
           }}
         />
+      </BottomSheet>
+
+      {/* Régénérer les codes de secours : les anciens cessent de fonctionner */}
+      <BottomSheet
+        visible={sheet === 'mfaRegen'}
+        title="Nouveaux codes de secours"
+        subtitle="Saisissez le code à 6 chiffres de votre application d’authentification. Vos anciens codes ne fonctionneront plus."
+        onClose={() => setSheet(null)}>
+        <TextInput
+          style={kitStyles.input}
+          value={code}
+          onChangeText={(value) => setCode(value.replace(/\D/g, '').slice(0, 6))}
+          keyboardType="number-pad"
+          autoComplete="one-time-code"
+          placeholder="Code à 6 chiffres"
+          placeholderTextColor={c.muted}
+          selectionColor={c.link}
+          accessibilityLabel="Code à 6 chiffres"
+        />
+        {sheetError ? <Text style={styles.sheetError}>{sheetError}</Text> : null}
+        <PrimaryButton
+          label={busy ? 'Vérification…' : 'Générer de nouveaux codes'}
+          icon="key"
+          disabled={code.length !== 6 || busy}
+          onPress={() =>
+            run(
+              async () => {
+                setRecoveryCodes(await profileActions.regenerateRecoveryCodes(code));
+                setRegenerated(true);
+              },
+              () => setSheet('mfaCodes'),
+            )
+          }
+        />
+        <SecondaryButton label="Annuler" onPress={() => setSheet(null)} />
       </BottomSheet>
 
       {/* Appareils connectés */}
@@ -529,6 +580,18 @@ export default function ProfileSettingsScreen() {
           </View>
         ))}
         {otherSessions.length === 0 ? <Text style={kitStyles.muted}>Aucun autre appareil connecté.</Text> : null}
+        {otherSessions.length > 1 ? (
+          <SecondaryButton
+            label={`Déconnecter les ${otherSessions.length} autres appareils`}
+            icon="logout"
+            danger
+            onPress={() => {
+              profileActions.signOutOthers();
+              setSheet(null);
+              setToast({ text: 'Tous les autres appareils ont été déconnectés' });
+            }}
+          />
+        ) : null}
       </BottomSheet>
 
       {/* Démo : simuler chargement, erreur, hors ligne ou compte vide sur les écrans principaux */}

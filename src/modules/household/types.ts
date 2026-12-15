@@ -22,12 +22,15 @@ export type Invitation = {
   expiresAt: Date;
 };
 
-export type ActivityKind = 'task' | 'event' | 'document' | 'member';
+export type ActivityKind = 'task' | 'event' | 'document' | 'member' | 'household';
 
 export type Activity = {
   id: string;
   /** Identifiant du membre, ou « kora » pour l'assistant. */
   who: string;
+  /** Mode « api » : nom de l'auteur et « c'est moi » (renvoyés par le serveur). */
+  whoName?: string;
+  isMe?: boolean;
   kind: ActivityKind;
   verb: string;
   target: string;

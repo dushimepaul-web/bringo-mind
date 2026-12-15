@@ -10,6 +10,16 @@ export type EventSource = 'personal' | 'household' | 'external';
 /** Couleur d'affichage (déduite de l'origine : personnel, foyer, agenda externe). */
 export type EventTone = 'admin' | 'family' | 'work';
 
+/** Réponse d'un participant à une invitation. */
+export type AttendeeResponse = 'needs_action' | 'accepted' | 'declined' | 'tentative';
+
+/** Participant d'un événement personnel (adresse e-mail et réponse). */
+export type Attendee = {
+  id: string;
+  email: string;
+  response: AttendeeResponse;
+};
+
 export type CalendarEvent = {
   id: string;
   title: string;
@@ -27,6 +37,8 @@ export type CalendarEvent = {
   householdId: string | null;
   /** Invités : adresses e-mail (événement personnel) ou membres du foyer. */
   members: string[];
+  /** Participants d'un événement personnel avec leur réponse (modifiable par l'organisateur). */
+  attendees: Attendee[];
   /** Rappel en minutes avant le début (connu à la création ou chargé depuis l'API), ou null. */
   reminder: number | null;
   cancelled: boolean;

@@ -39,6 +39,9 @@ export const subscriptionsApi = {
   change: (planCode: string) => api.post<unknown>('/subscriptions/me/change', { plan_code: planCode }),
   cancel: () => api.post('/subscriptions/me/cancel'),
   resume: () => api.post('/subscriptions/me/resume'),
-  checkout: (planCode: string) => api.post<unknown>('/subscriptions/checkout', { plan_code: planCode }),
-  portal: () => api.post<unknown>('/subscriptions/portal'),
+  checkout: (planCode: string) => api.post<{ url: string }>('/subscriptions/checkout', { plan_code: planCode }),
+  portal: () => api.post<{ url: string }>('/subscriptions/portal'),
+  /** API-ACC-035 : adresse de la facture (redirect=false renvoie l'URL en JSON). */
+  invoiceDownload: (invoiceId: string) =>
+    api.get<{ url: string }>(`/subscriptions/me/invoices/${invoiceId}/download`, { query: { redirect: false } }),
 };

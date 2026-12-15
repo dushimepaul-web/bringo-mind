@@ -13,12 +13,18 @@ import { QueryView } from '@/components/ui/states';
 import { DARK, LIGHT, useScopedColors, type AppColors } from '@/constants/app-colors';
 import { FontFamily, Radius } from '@/constants/design';
 import { useQuery } from '@/hooks/use-query';
+import { userMessage } from '@/lib/api';
+import { IS_DEMO } from '@/lib/config';
 import { dayOffset, formatDay } from '@/lib/demo-dates';
+import { takePhoto } from '@/lib/pick-image';
 
 import { CATEGORIES, CATEGORIES_DARK, STORAGE } from '../data';
 import { documentActions, syncDocuments, useDocumentsState } from '../store';
 import type { DocCategory, DocItem, DocScope } from '../types';
 import { DOCS_VIEWS, setDocsView, useDocsView } from '../view-mode';
+import { shareDocument } from '../file-actions';
+import { pickDocumentFile } from '../pick-file';
+import { familyOf } from '../services/documents.service';
 
 const SCOPES: { key: DocScope | 'all'; label: string }[] = [
   { key: 'all', label: 'Tout' },
@@ -31,22 +37,59 @@ function useCategories() {
   return useScopedColors().dark ? CATEGORIES_DARK : CATEGORIES;
 }
 
+/** Le document appartient-il au dossier choisi ? (famille en démo, catégorie du serveur en mode « api ») */
+function matches(doc: DocItem, key: string): boolean {
+  if (IS_DEMO) return doc.category === key;
+  if (key === 'none') return !doc.categoryId;
+  return doc.categoryId === key;
+}
+
 export default function DocumentListScreen() {
   const { c, styles } = useLook();
   const kit = useKitStyles();
   const categories = useCategories();
-  const { documents, flash } = useDocumentsState();
+  const { documents, flash, categories: serverCategories } = useDocumentsState();
   const sync = useQuery('documents', syncDocuments);
   const view = useDocsView();
   const viewInfo = DOCS_VIEWS.find((entry) => entry.key === view) ?? DOCS_VIEWS[0];
   const [searching, setSearching] = useState(false);
   const [query, setQuery] = useState('');
-  const [category, setCategory] = useState<DocCategory | 'all'>('all');
+  // Démo : une des 5 familles ; mode « api » : identifiant de catégorie du serveur (ou « none »).
+  const [category, setCategory] = useState<string>('all');
   const [scope, setScope] = useState<DocScope | 'all'>('all');
   const { scan } = useLocalSearchParams<{ scan?: string }>();
   const [sheet, setSheet] = useState<'add' | 'view' | null>(scan === '1' ? 'add' : null);
+
   const [menuDoc, setMenuDoc] = useState<DocItem | null>(null);
   const [toast, setToast] = useState<{ text: string; undo?: () => void } | null>(null);
+
+  /** Mode « api » : choisir un fichier puis l'envoyer (URL signée), et ouvrir le document créé. */
+  const importFile = async (kind: 'any' | 'image') => {
+    try {
+      const file = await pickDocumentFile(kind);
+      if (!file) return;
+      setToast({ text: `Envoi de « ${file.name} »…` });
+      const id = await documentActions.upload(file);
+      setToast({ text: 'Document envoyé : l’analyse commence' });
+      router.push({ pathname: '/documents/detail', params: { id } });
+    } catch (error) {
+      setToast({ text: userMessage(error) });
+    }
+  };
+
+  /** Mode « api » : photographier un document avec l'appareil photo, puis l'envoyer. */
+  const scanDocument = async () => {
+    try {
+      const photo = await takePhoto();
+      if (!photo) return;
+      setToast({ text: `Envoi de « ${photo.name} »…` });
+      const id = await documentActions.upload(photo);
+      setToast({ text: 'Document envoyé : l’analyse commence' });
+      router.push({ pathname: '/documents/detail', params: { id } });
+    } catch (error) {
+      setToast({ text: userMessage(error) });
+    }
+  };
 
   useFocusEffect(
     useCallback(() => {
@@ -63,9 +106,9 @@ export default function DocumentListScreen() {
       documents
         .filter(
           (doc) =>
-            (category === 'all' || doc.category === category) &&
+            (category === 'all' || matches(doc, category)) &&
             (scope === 'all' || doc.scope === scope) &&
-            (!term || doc.title.toLowerCase().includes(term) || CATEGORIES[doc.category].label.toLowerCase().includes(term)),
+            (!term || doc.title.toLowerCase().includes(term) || (doc.categoryName ?? CATEGORIES[doc.category].label).toLowerCase().includes(term)),
         )
         .sort((a, b) => b.addedAt.getTime() - a.addedAt.getTime()),
     [documents, category, scope, term],
@@ -75,8 +118,21 @@ export default function DocumentListScreen() {
     .filter((doc) => doc.due && dayOffset(doc.due.date) >= 0 && (scope === 'all' || doc.scope === scope))
     .sort((a, b) => (a.due?.date.getTime() ?? 0) - (b.due?.date.getTime() ?? 0))
     .slice(0, 3);
-  const countFor = (key: DocCategory) => documents.filter((doc) => doc.category === key && (scope === 'all' || doc.scope === scope)).length;
-  const usedShare = STORAGE.used / STORAGE.total;
+  const countFor = (key: string) => documents.filter((doc) => matches(doc, key) && (scope === 'all' || doc.scope === scope)).length;
+  /** Dossiers affichés : les 5 familles en démo, les vraies catégories du serveur en mode « api ». */
+  const folders: { key: string; meta: (typeof categories)[DocCategory] }[] = IS_DEMO
+    ? (Object.keys(CATEGORIES) as DocCategory[]).map((key) => ({ key, meta: categories[key] }))
+    : [
+        ...serverCategories.map((entry) => ({ key: entry.id, meta: { ...categories[familyOf(entry.name)], label: entry.name } })),
+        ...(documents.some((doc) => !doc.categoryId) ? [{ key: 'none', meta: { ...categories.bills, label: 'Non classé', icon: 'folder' } }] : []),
+      ];
+  const folderLabel = folders.find((entry) => entry.key === category)?.meta.label ?? 'Récents';
+  // Démo : quota fictif ; mode « api » : somme des tailles réelles (le serveur ne renvoie pas de quota de stockage).
+  const usedMb = IS_DEMO ? STORAGE.used : documents.reduce((sum, doc) => sum + (doc.sizeBytes ?? 0), 0) / (1024 * 1024);
+  const usedShare = IS_DEMO ? STORAGE.used / STORAGE.total : 0;
+  const storageLabel = IS_DEMO
+    ? `${documents.length} documents · ${STORAGE.used} Mo sur ${STORAGE.total / 1024} Go`
+    : `${documents.length} document${documents.length > 1 ? 's' : ''} · ${usedMb < 1 ? `${Math.max(1, Math.round(usedMb * 1024))} Ko` : `${usedMb.toFixed(1).replace('.', ',')} Mo`}`;
 
   return (
     <SafeAreaView style={kit.safe} edges={['top']}>
@@ -130,16 +186,18 @@ export default function DocumentListScreen() {
         <View style={styles.storage}>
           <View style={styles.storageRow}>
             <Text style={styles.storageText}>
-              {documents.length} documents · {STORAGE.used} Mo sur {STORAGE.total / 1024} Go
+              {storageLabel}
             </Text>
             <View style={styles.locked}>
               <Icon name="lock" size={14} color={c.link} filled />
               <Text style={styles.lockedText}>Chiffré</Text>
             </View>
           </View>
-          <View style={styles.storageTrack}>
-            <View style={[styles.storageFill, { width: `${Math.max(2, usedShare * 100)}%` }]} />
-          </View>
+          {IS_DEMO ? (
+            <View style={styles.storageTrack}>
+              <View style={[styles.storageFill, { width: `${Math.max(2, usedShare * 100)}%` }]} />
+            </View>
+          ) : null}
         </View>
 
         {/* Onglets Tout / Personnel / Foyer */}
@@ -156,8 +214,7 @@ export default function DocumentListScreen() {
 
         {/* Dossiers par catégorie */}
         <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.foldersScroll} contentContainerStyle={styles.folders}>
-          {(Object.keys(CATEGORIES) as DocCategory[]).map((key) => {
-            const meta = categories[key];
+          {folders.map(({ key, meta }) => {
             const on = category === key;
             return (
               <Pressable
@@ -177,6 +234,21 @@ export default function DocumentListScreen() {
               </Pressable>
             );
           })}
+          {!IS_DEMO ? (
+            <Pressable
+              style={({ pressed }) => [styles.folder, pressed && styles.pressed]}
+              accessibilityRole="button"
+              accessibilityLabel="Gérer les catégories"
+              onPress={() => router.push('/documents/categories')}>
+              <View style={[styles.folderIcon, { backgroundColor: c.soft }]}>
+                <Icon name="create_new_folder" size={24} color={c.text} />
+              </View>
+              <Text style={styles.folderLabel} numberOfLines={1}>
+                Gérer
+              </Text>
+              <Text style={styles.folderCount}>{serverCategories.length}</Text>
+            </Pressable>
+          ) : null}
         </ScrollView>
 
         {/* Kora : documents à vérifier, sur une seule ligne */}
@@ -235,7 +307,7 @@ export default function DocumentListScreen() {
 
           {/* Documents récents */}
           <View style={styles.block}>
-            <Text style={styles.blockTitle}>{category === 'all' ? 'Récents' : CATEGORIES[category].label}</Text>
+            <Text style={styles.blockTitle}>{category === 'all' ? 'Récents' : folderLabel}</Text>
             {filtered.length === 0 ? (
               <View style={styles.empty}>
                 <Icon name="search_off" size={30} color={c.link} />
@@ -269,11 +341,15 @@ export default function DocumentListScreen() {
         <SheetOption
           icon="photo_camera"
           label="Scanner avec l’appareil photo"
-          hint="Démo : ajoute une quittance de loyer"
+          hint={IS_DEMO ? 'Démo : ajoute une quittance de loyer' : 'Prendre une photo du document'}
           onPress={() => {
             setSheet(null);
-            const id = documentActions.scan();
-            router.push({ pathname: '/documents/detail', params: { id } });
+            if (IS_DEMO) {
+              const id = documentActions.scan();
+              router.push({ pathname: '/documents/detail', params: { id } });
+              return;
+            }
+            void scanDocument();
           }}
         />
         <SheetOption
@@ -282,7 +358,11 @@ export default function DocumentListScreen() {
           hint="PDF ou image depuis le téléphone"
           onPress={() => {
             setSheet(null);
-            setToast({ text: 'Démo : ouverture des fichiers du téléphone' });
+            if (IS_DEMO) {
+              setToast({ text: 'Démo : ouverture des fichiers du téléphone' });
+              return;
+            }
+            void importFile('any');
           }}
         />
         <SheetOption
@@ -294,6 +374,9 @@ export default function DocumentListScreen() {
             router.push('/integrations/email');
           }}
         />
+        <SheetOption icon="inbox" label="Boîte de réception" hint="Textes et éléments à trier" onPress={() => { setSheet(null); router.push('/documents/inbox'); }} />
+        <SheetOption icon="lock" label="Coffre-fort" hint="Garanties, assurances, papiers d’identité" onPress={() => { setSheet(null); router.push('/documents/vault'); }} />
+        <SheetOption icon="delete" label="Corbeille et archives" hint="Restaurer ou désarchiver un document" onPress={() => { setSheet(null); router.push('/documents/trash'); }} />
       </BottomSheet>
 
       {/* Affichage */}
@@ -316,7 +399,19 @@ export default function DocumentListScreen() {
       <BottomSheet visible={menuDoc !== null} title={menuDoc?.title ?? ''} onClose={() => setMenuDoc(null)}>
         {menuDoc ? (
           <>
-            <SheetOption icon="ios_share" label="Partager" onPress={() => { setMenuDoc(null); setToast({ text: 'Démo : partage du document' }); }} />
+            <SheetOption
+              icon="ios_share"
+              label="Partager"
+              onPress={() => {
+                const target = menuDoc;
+                setMenuDoc(null);
+                if (IS_DEMO) {
+                  setToast({ text: 'Démo : partage du document' });
+                  return;
+                }
+                void shareDocument(target).then((text) => text && setToast({ text }));
+              }}
+            />
             <SheetOption
               icon={menuDoc.scope === 'household' ? 'lock' : 'group'}
               label={menuDoc.scope === 'household' ? 'Rendre personnel' : 'Partager avec le foyer'}
@@ -403,7 +498,7 @@ function DocCard({ doc, onMenu }: { doc: DocItem; onMenu: () => void }) {
       </View>
       <View style={styles.pills}>
         <View style={[styles.pill, { backgroundColor: meta.bg }]}>
-          <Text style={[styles.pillText, { color: meta.fg }]}>{meta.label}</Text>
+          <Text style={[styles.pillText, { color: meta.fg }]}>{doc.categoryName ?? meta.label}</Text>
         </View>
         <View style={[styles.pill, { backgroundColor: c.soft }]}>
           <Icon name={doc.scope === 'household' ? 'group' : 'lock'} size={13} color={c.text} />

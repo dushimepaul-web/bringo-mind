@@ -266,3 +266,7 @@ Les fontes sont versionnées dans `assets/fonts/` et chargées par `src/hooks/us
 ### Encodage des fichiers
 
 Sous PowerShell 5.1, `Set-Content` sans `-Encoding utf8` peut altérer les accents. Préférer les outils d'édition ou `Set-Content -Encoding utf8`.
+
+
+
+opencode -s ses_df1cabc6dffehqmDRYicFEOQbK  key session deepseek

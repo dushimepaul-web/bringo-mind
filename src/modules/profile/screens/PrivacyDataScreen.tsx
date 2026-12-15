@@ -151,6 +151,32 @@ export default function PrivacyDataScreen() {
             onPress={() => setSheet('export')}
           />
           <SettingsRow
+            icon="data_object"
+            title="Télécharger mes données (JSON)"
+            subtitle="Export immédiat de toutes vos données"
+            onPress={() => {
+              setToast({ text: 'Téléchargement…' });
+              profileActions
+                .downloadNow()
+                .then((where) => setToast({ text: `Export enregistré : ${where.split('/').pop()}` }))
+                .catch((error: unknown) => setToast({ text: userMessage(error) }));
+            }}
+          />
+          {lastExport && ['completed', 'ready'].includes(lastExport.status) ? (
+            <SettingsRow
+              icon="folder_zip"
+              title="Télécharger mon archive"
+              subtitle={lastExport.expires_at ? `Disponible jusqu’au ${formatLongDay(new Date(lastExport.expires_at)).toLowerCase()}` : 'Archive prête'}
+              onPress={() => {
+                setToast({ text: 'Téléchargement…' });
+                profileActions
+                  .downloadExport(lastExport.id)
+                  .then((where) => setToast({ text: `Archive enregistrée : ${where.split('/').pop()}` }))
+                  .catch((error: unknown) => setToast({ text: userMessage(error) }));
+              }}
+            />
+          ) : null}
+          <SettingsRow
             icon="devices"
             title="Appareils connectés"
             subtitle={sessions.length ? `${sessions.length} appareil${sessions.length > 1 ? 's' : ''}` : undefined}

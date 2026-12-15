@@ -5,7 +5,7 @@
 import { api, getAll, isApiError } from '@/lib/api';
 import { sessionStore } from '@/lib/session';
 
-import type { CalendarEvent, EventDraft, TaskDeadline } from '../types';
+import type { Attendee, AttendeeResponse, CalendarEvent, EventDraft, TaskDeadline } from '../types';
 
 /** Événement personnel ou d'un agenda connecté (`EventOut`). */
 export type EventDto = {
@@ -21,7 +21,7 @@ export type EventDto = {
   description: string | null;
   is_owner: boolean;
   calendar_link_id?: string | null;
-  attendees: { id: string; email: string; response: string }[];
+  attendees: { id: string; email: string; response: AttendeeResponse }[];
 };
 
 /** Événement du foyer (`HouseholdEventOut`). */
@@ -49,7 +49,16 @@ type TaskDto = {
   due_date?: string | null;
   due_all_day: boolean;
 };
-type ReminderDto = { id: string; offset_minutes: number; sent_at: string | null; status: string };
+type ReminderDto = { id: string; offset_minutes: number; scheduled_for?: string; sent_at: string | null; status: string };
+
+/** Chevauchement de deux événements (`ConflictOut`). */
+export type ConflictDto = { first_id: string; first_title: string; second_id: string; second_title: string; starts_at: string; ends_at: string };
+
+/** Élément qui occupe déjà un créneau (`SlotConflictOut`) : événement ou tâche à heure fixe. */
+export type SlotConflictDto = { id: string; title: string; type: 'event' | 'task'; starts_at: string; ends_at: string };
+
+/** Heures de travail (« 08:00 » → « 20:00 »). */
+export type WorkHoursDto = { work_start: string; work_end: string };
 
 /** Foyer actif et noms de ses membres (pour les événements partagés). */
 export type HouseholdInfo = { id: string; name: string; members: string[] };
@@ -94,6 +103,7 @@ export function toEvent(dto: EventDto, reminder: number | null = null): Calendar
     shared: false,
     householdId: null,
     members: (dto.attendees ?? []).map((attendee) => attendee.email),
+    attendees: (dto.attendees ?? []).map((attendee) => ({ id: attendee.id, email: attendee.email, response: attendee.response })),
     reminder,
     cancelled: dto.status === 'cancelled',
     readOnly: external || !dto.is_owner,
@@ -115,6 +125,7 @@ export function toHouseholdEvent(dto: HouseholdEventDto, household: HouseholdInf
     shared: true,
     householdId: dto.household_id,
     members: household?.id === dto.household_id ? household.members : [],
+    attendees: [],
     reminder,
     cancelled: false,
     readOnly: false,
@@ -218,6 +229,10 @@ export const calendarApi = {
   /** Événement personnel : annulation. */
   cancelLocal: (id: string, version: number) => api.post<EventDto>(`/events/${id}/local/cancel`, { version }),
 
+  /** API-PLN-023 : réponse d'un participant (organisateur uniquement). */
+  respondAttendee: (eventId: string, attendeeId: string, response: AttendeeResponse) =>
+    api.put<Attendee | null>(`/events/${eventId}/attendees/${attendeeId}`, { response }),
+
   /** API-FOY-017 : événement du foyer (les membres sont prévenus par le serveur). */
   createShared: (householdId: string, draft: EventDraft, idempotencyKey: string) =>
     api.post<HouseholdEventDto>(`/households/${householdId}/events`, householdFields(draft), { idempotencyKey }),
@@ -229,16 +244,37 @@ export const calendarApi = {
   /** API-FOY-019 : annulation d'un événement du foyer. */
   cancelShared: (householdId: string, id: string) => api.delete(`/households/${householdId}/events/${id}`),
 
-  /** API-NOT-012 : rappel à venir de l'événement (minutes avant le début), ou null. */
-  reminder: async (id: string): Promise<number | null> => {
+  /**
+   * API-NOT-012 : rappel à venir de l'événement (minutes avant le début), ou null.
+   * `offset_minutes` vaut 0 pour un rappel posé à une heure précise (vérifié en direct) :
+   * on calcule l'écart réel entre l'heure du rappel et le début de l'événement.
+   */
+  reminder: async (id: string, start: Date): Promise<number | null> => {
     const items = await api.get<ReminderDto[] | null>(`/events/${id}/reminders`);
-    const next = (items ?? []).find((item) => !item.sent_at);
-    return next ? next.offset_minutes : null;
+    const next = (items ?? []).find((item) => !item.sent_at && item.status !== 'cancelled');
+    if (!next) return null;
+    if (next.scheduled_for) return Math.max(0, Math.round((start.getTime() - new Date(next.scheduled_for).getTime()) / 60000));
+    return next.offset_minutes;
   },
 
   /** API-NOT-013 : ajoute un rappel à un événement (minutes avant le début). */
   addReminder: (id: string, start: Date, minutes: number) =>
     api.post(`/events/${id}/reminders`, { remind_at: new Date(start.getTime() - minutes * 60000).toISOString() }),
+
+  /** Chevauchements du mois (ou de la semaine) autour d'une date. */
+  conflicts: (date: Date, view: 'month' | 'week' = 'month') =>
+    api.get<ConflictDto[] | null>('/events/conflicts', { query: { view, date: dateOnly(date) } }),
+
+  /** Ce qui occupe déjà un créneau (événements et tâches à heure fixe), hors l'événement modifié. */
+  checkSlot: (start: Date, end: Date, excludeEventId?: string) =>
+    api.get<SlotConflictDto[] | null>('/events/conflicts/check', {
+      query: { starts_at: start.toISOString(), ends_at: end.toISOString(), exclude_event_id: excludeEventId },
+    }),
+
+  /** Heures de travail (bornes des créneaux libres proposés). */
+  workHours: () => api.get<WorkHoursDto | null>('/calendar/work-hours'),
+  saveWorkHours: (workStart: string, workEnd: string) =>
+    api.put<WorkHoursDto | null>('/calendar/work-hours', { work_start: workStart, work_end: workEnd }),
 
   /** Remplace le rappel à venir de l'événement (supprime les rappels non envoyés, puis en crée un). */
   replaceReminder: async (id: string, start: Date, minutes: number | null) => {

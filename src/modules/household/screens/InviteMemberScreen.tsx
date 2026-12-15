@@ -9,6 +9,7 @@ import { Icon } from '@/components/icon';
 import { BottomSheet, PrimaryButton, SecondaryButton, TopBar, UndoToast, useKitStyles } from '@/components/ui/kit';
 import { DARK, LIGHT, useScopedColors, type AppColors } from '@/constants/app-colors';
 import { FontFamily } from '@/constants/design';
+import { IS_DEMO } from '@/lib/config';
 
 import { ChoiceCard, SmallButton, useHouseholdStyles } from '../components/household-ui';
 import { ROLE_HINTS, ROLE_LABELS, isValidEmail } from '../data';
@@ -20,7 +21,7 @@ export default function InviteMemberScreen() {
   const kitStyles = useKitStyles();
   const householdStyles = useHouseholdStyles();
   const { name, members, invitations } = useHouseholdState();
-  const [email, setEmail] = useState('sophie.martin@email.fr');
+  const [email, setEmail] = useState(IS_DEMO ? 'sophie.martin@email.fr' : '');
   const [role, setRole] = useState<Invitation['role']>('member');
   const [message, setMessage] = useState(
     'Bonjour Sophie, rejoins notre foyer sur Bringo Mind pour suivre avec nous l’agenda de Léo.',
@@ -92,7 +93,9 @@ export default function InviteMemberScreen() {
             ))}
           </View>
 
-          <Text style={[kitStyles.label, styles.label]}>Message personnel (facultatif)</Text>
+          {/* L'API n'envoie pas de message personnel (InvitationIn = e-mail + rôle) : champ réservé à la démo. */}
+          {IS_DEMO ? <Text style={[kitStyles.label, styles.label]}>Message personnel (facultatif)</Text> : null}
+          {IS_DEMO ? (
           <TextInput
             style={[kitStyles.input, styles.message, focus === 'message' && kitStyles.inputFocused]}
             value={message}
@@ -105,6 +108,7 @@ export default function InviteMemberScreen() {
             selectionColor={c.link}
             accessibilityLabel="Message personnel"
           />
+          ) : null}
 
           <View style={[householdStyles.note, styles.note]}>
             <Icon name="shield" size={20} color={c.link} />
@@ -114,11 +118,16 @@ export default function InviteMemberScreen() {
             </Text>
           </View>
 
-          <Text style={[kitStyles.label, styles.label]}>Ou partager le lien</Text>
-          <View style={styles.shareRow}>
-            <SmallButton label="Copier le lien" icon="link" variant="light" onPress={() => setToast('Lien d’invitation copié')} />
-            <SmallButton label="SMS" icon="sms" variant="light" onPress={() => setToast('Démo : ouverture des SMS')} />
-          </View>
+          {/* Démo seulement : en mode « api », le lien part par e-mail avec l'invitation. */}
+          {IS_DEMO ? (
+            <>
+              <Text style={[kitStyles.label, styles.label]}>Ou partager le lien</Text>
+              <View style={styles.shareRow}>
+                <SmallButton label="Copier le lien" icon="link" variant="light" onPress={() => setToast('Lien d’invitation copié')} />
+                <SmallButton label="SMS" icon="sms" variant="light" onPress={() => setToast('Démo : ouverture des SMS')} />
+              </View>
+            </>
+          ) : null}
         </ScrollView>
 
         <View style={styles.footer}>

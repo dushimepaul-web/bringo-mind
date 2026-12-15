@@ -2,7 +2,7 @@
 // Le foyer est optionnel : sans foyer, l'écran explique simplement à quoi il sert.
 import { router } from 'expo-router';
 import { useState } from 'react';
-import { Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Pressable, RefreshControl, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { AppHeader } from '@/components/app-header';
@@ -15,19 +15,34 @@ import { dayOffset, formatDay, formatTime } from '@/lib/demo-dates';
 import { Avatar, SectionHeader, useFlashToast, useHouseholdStyles } from '../components/household-ui';
 import { ROLE_LABELS, SHARED_DOCS, SHARED_EVENTS, SHARED_TASKS, WEEKDAY_SHORT, firstName } from '../data';
 import { QueryView } from '@/components/ui/states';
-import { useQuery } from '@/hooks/use-query';
+import { useQuery, type QueryState } from '@/hooks/use-query';
+import { userMessage } from '@/lib/api';
+import { IS_DEMO } from '@/lib/config';
 
 import { householdActions, syncHousehold, useHouseholdState } from '../store';
 import type { SharedTask } from '../types';
 
 export default function HouseholdHomeScreen() {
   const kitStyles = useKitStyles();
-  const { hasHousehold } = useHouseholdState();
+  const { hasHousehold, loaded } = useHouseholdState();
   const [toast, setToast] = useFlashToast();
+  // Chargé ici (et non dans HouseholdHome) : sinon, sans foyer au départ, rien ne serait jamais rechargé.
+  const sync = useQuery('household', syncHousehold);
 
   return (
     <SafeAreaView style={kitStyles.safe} edges={['top']}>
-      {hasHousehold ? <HouseholdHome /> : <NoHousehold />}
+      {!loaded ? (
+        <>
+          <TopBar title="Foyer" />
+          <QueryView query={sync} loadingRows={5}>
+            {null}
+          </QueryView>
+        </>
+      ) : hasHousehold ? (
+        <HouseholdHome sync={sync} />
+      ) : (
+        <NoHousehold />
+      )}
       {toast ? (
         <UndoToast key={toast.text} text={toast.text} onUndo={toast.undo} onHide={() => setToast(null)} bottom={24} />
       ) : null}
@@ -78,12 +93,20 @@ function NoHousehold() {
   );
 }
 
-function HouseholdHome() {
+function HouseholdHome({ sync }: { sync: QueryState }) {
   const { c, styles } = useLook();
   const kitStyles = useKitStyles();
   const householdStyles = useHouseholdStyles();
-  const { name, members, invitations, koraDismissed, createdAt: created, demoContent, activity } = useHouseholdState();
-  const sync = useQuery('household', syncHousehold);
+  const { name, members, invitations, koraDismissed, createdAt: created, demoContent, activity, sharedTasks, sharedEvents, sharedDocs } =
+    useHouseholdState();
+  const [renaming, setRenaming] = useState<string | null>(null);
+  const [leaving, setLeaving] = useState(false);
+  const [renameError, setRenameError] = useState<string | null>(null);
+  // Démo : contenu d'exemple ; mode « api » : ce qui est réellement partagé avec le foyer.
+  const SHARED_TASKS_ = demoContent ? SHARED_TASKS : sharedTasks;
+  const SHARED_EVENTS_ = demoContent ? SHARED_EVENTS : sharedEvents;
+  const SHARED_DOCS_ = demoContent ? SHARED_DOCS : sharedDocs;
+  const hasShared = demoContent || sharedTasks.length > 0 || sharedEvents.length > 0 || sharedDocs.length > 0 || activity.length > 0;
   // Un seul filtre par personne, pour les tâches ET les événements.
   const [person, setPerson] = useState<string>('all');
   const [menu, setMenu] = useState(false);
@@ -91,12 +114,12 @@ function HouseholdHome() {
   const me = members.find((member) => member.you);
   const canManage = me?.role === 'owner' || me?.role === 'admin';
   const concerns = (people: string[]) => person === 'all' || people.includes(person);
-  const upcoming = SHARED_EVENTS.filter((event) => dayOffset(event.start) >= 0);
-  const openTasks = SHARED_TASKS.filter((task) => !task.done);
+  const upcoming = SHARED_EVENTS_.filter((event) => dayOffset(event.start) >= 0);
+  const openTasks = SHARED_TASKS_.filter((task) => !task.done);
   const countFor = (id: string) =>
     openTasks.filter((task) => task.people.includes(id)).length +
     upcoming.filter((event) => event.people.includes(id)).length;
-  const tasks = SHARED_TASKS.filter((task) => concerns(task.people));
+  const tasks = SHARED_TASKS_.filter((task) => person === 'all' || concerns(task.people));
   const events = upcoming.filter((event) => concerns(event.people)).slice(0, person === 'all' ? 3 : 4);
   const personName = members.find((member) => member.id === person);
   const forWhom = personName ? (personName.you ? 'vous' : firstName(personName.name)) : '';
@@ -191,7 +214,7 @@ function HouseholdHome() {
           </Pressable>
         ) : null}
 
-        {demoContent ? (
+        {hasShared ? (
           <>
         {/* Tâches partagées */}
         <Text style={styles.filterLabel}>Afficher pour</Text>
@@ -257,9 +280,10 @@ function HouseholdHome() {
         </View>
 
         {/* Documents partagés */}
-        <SectionHeader title="Documents partagés" count={SHARED_DOCS.length} action="Documents" href="/documents" />
+        <SectionHeader title="Documents partagés" count={SHARED_DOCS_.length} action="Documents" href="/documents" />
         <View style={styles.docs}>
-          {SHARED_DOCS.map((doc) => (
+          {SHARED_DOCS_.length === 0 ? <Text style={[kitStyles.muted, styles.none]}>Aucun document partagé.</Text> : null}
+          {SHARED_DOCS_.map((doc) => (
             <Pressable
               key={doc.id}
               style={({ pressed }) => [kitStyles.card, styles.doc, pressed && kitStyles.cardPressed]}
@@ -284,7 +308,7 @@ function HouseholdHome() {
         <View style={styles.groupCard}>
           {activity.slice(0, 3).map((item, index) => {
             const member = members.find((entry) => entry.id === item.who);
-            const who = item.who === 'kora' ? 'Kora' : member?.you ? 'Vous' : member ? firstName(member.name) : item.who;
+            const who = item.whoName ?? (item.who === 'kora' ? 'Kora' : member?.you ? 'Vous' : member ? firstName(member.name) : item.who);
             return (
               <Pressable
                 key={item.id}
@@ -342,13 +366,85 @@ function HouseholdHome() {
             }}
           />
         ) : null}
-        <SheetOption
-          icon="visibility"
-          label="Aperçu sans foyer (démo)"
-          hint="Voir l’écran d’une personne qui n’a pas de foyer"
+        {!IS_DEMO && canManage ? (
+          <SheetOption
+            icon="edit"
+            label="Renommer le foyer"
+            onPress={() => {
+              setMenu(false);
+              setRenameError(null);
+              setRenaming(name);
+            }}
+          />
+        ) : null}
+        {!IS_DEMO && me && me.role !== 'owner' ? (
+          <SheetOption
+            icon="logout"
+            label="Quitter le foyer"
+            hint="Vos éléments partagés restent dans le foyer"
+            danger
+            onPress={() => {
+              setMenu(false);
+              setLeaving(true);
+            }}
+          />
+        ) : null}
+        {IS_DEMO ? (
+          <SheetOption
+            icon="visibility"
+            label="Aperçu sans foyer (démo)"
+            hint="Voir l’écran d’une personne qui n’a pas de foyer"
+            onPress={() => {
+              setMenu(false);
+              householdActions.previewWithoutHousehold();
+            }}
+          />
+        ) : null}
+      </BottomSheet>
+
+      <BottomSheet
+        visible={leaving}
+        title={`Quitter ${name} ?`}
+        subtitle="Vous ne verrez plus les tâches, événements et documents du foyer. Un membre pourra vous réinviter."
+        onClose={() => setLeaving(false)}>
+        <SecondaryButton
+          label="Quitter le foyer"
+          danger
           onPress={() => {
-            setMenu(false);
-            householdActions.previewWithoutHousehold();
+            setLeaving(false);
+            householdActions
+              .leave()
+              .then(() => householdActions.setFlash({ text: 'Vous avez quitté le foyer' }))
+              .catch((error: unknown) => householdActions.setFlash({ text: userMessage(error) }));
+          }}
+        />
+        <SecondaryButton label="Annuler" onPress={() => setLeaving(false)} />
+      </BottomSheet>
+
+      <BottomSheet visible={renaming !== null} title="Renommer le foyer" onClose={() => setRenaming(null)}>
+        <TextInput
+          style={kitStyles.input}
+          value={renaming ?? ''}
+          onChangeText={setRenaming}
+          maxLength={80}
+          placeholder="Nom du foyer"
+          placeholderTextColor={c.muted}
+          accessibilityLabel="Nom du foyer"
+        />
+        {renameError ? <Text style={[kitStyles.muted, { color: c.error }]}>{renameError}</Text> : null}
+        <PrimaryButton
+          label="Enregistrer"
+          icon="check"
+          disabled={!renaming?.trim() || renaming.trim() === name}
+          onPress={() => {
+            const next = renaming ?? '';
+            householdActions
+              .rename(next)
+              .then(() => {
+                setRenaming(null);
+                householdActions.setFlash({ text: 'Foyer renommé' });
+              })
+              .catch((error: unknown) => setRenameError(userMessage(error)));
           }}
         />
       </BottomSheet>
@@ -368,7 +464,10 @@ function TaskRow({ task, first }: { task: SharedTask; first: boolean }) {
       : late
         ? `En retard • ${formatDay(task.due)}`
         : `Pour le ${formatDay(task.due)}`;
-  const who = task.assignee === 'claire' ? 'Vous' : 'Thomas';
+  const members = useHouseholdState().members;
+  const member = members.find((entry) => entry.id === task.assignee);
+  // Démo : « claire » / « thomas » ; mode « api » : identifiant réel du membre (ou personne).
+  const who = task.assignee === 'claire' ? 'Vous' : task.assignee === 'thomas' ? 'Thomas' : member ? (member.you ? 'Vous' : firstName(member.name)) : 'Personne';
   return (
     <Pressable
       style={({ pressed }) => [styles.task, !first && styles.groupDivider, pressed && kitStyles.cardPressed]}

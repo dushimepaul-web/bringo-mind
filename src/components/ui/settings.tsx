@@ -6,6 +6,7 @@ import { Platform, Pressable, StyleSheet, Switch, Text, View } from 'react-nativ
 import { Icon } from '@/components/icon';
 import { DARK, LIGHT, useScopedColors, type AppColors } from '@/constants/app-colors';
 import { FontFamily, Radius } from '@/constants/design';
+import { hapticSelection } from '@/lib/haptics';
 
 /** Titre de groupe + carte qui contient les lignes. */
 export function SettingsSection({
@@ -100,7 +101,10 @@ export function ToggleSwitch({
   return (
     <Switch
       value={value}
-      onValueChange={onValueChange}
+      onValueChange={(next) => {
+        hapticSelection();
+        onValueChange(next);
+      }}
       disabled={disabled}
       trackColor={{ false: '#c3cfe0', true: c.link }}
       thumbColor={c.card}

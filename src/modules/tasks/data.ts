@@ -45,7 +45,7 @@ const CATEGORY_LABELS: Record<string, string> = {
   bills: 'Factures',
   health: 'Santé',
   housing: 'Logement',
-  home: 'Logement',
+  home: 'Maison',
   insurance: 'Assurance',
   admin: 'Administratif',
   administrative: 'Administratif',
@@ -61,7 +61,8 @@ const CATEGORY_LABELS: Record<string, string> = {
   finance: 'Finances',
   bank: 'Banque',
   shopping: 'Courses',
-  travel: 'Voyages',
+  travel: 'Voyage',
+  personal: 'Personnel',
   other: 'Autre',
 };
 
@@ -86,13 +87,22 @@ const CATEGORY_ICON_BY_CODE: Record<string, string> = {
   bank: 'account_balance',
   shopping: 'shopping_cart',
   travel: 'flight',
+  personal: 'person',
   other: 'label',
 };
 
-/** Libellé affiché d'une catégorie : traduction du code, sinon le nom saisi par l'utilisateur. */
+/** Noms renvoyés par GET /categories (code → nom affiché), mis à jour à chaque chargement. */
+const serverLabels = new Map<string, string>();
+
+export function setCategoryLabels(entries: { code: string; label: string }[]) {
+  serverLabels.clear();
+  for (const entry of entries) serverLabels.set(entry.code, entry.label);
+}
+
+/** Libellé affiché d'une catégorie : nom du serveur, sinon traduction du code, sinon le code tel quel. */
 export function categoryLabel(code: TaskCategory | null | undefined): string {
   if (!code) return 'Sans catégorie';
-  return CATEGORY_LABELS[code.toLowerCase()] ?? `${code.charAt(0).toUpperCase()}${code.slice(1)}`;
+  return serverLabels.get(code) ?? CATEGORY_LABELS[code.toLowerCase()] ?? `${code.charAt(0).toUpperCase()}${code.slice(1)}`;
 }
 
 export function categoryIcon(code: TaskCategory | null | undefined): string {

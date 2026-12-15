@@ -54,8 +54,14 @@ export const profileApi = {
 
   sessions: () => api.get<SessionDto[] | null>('/accounts/me/sessions'),
   revokeSession: (id: string) => api.delete(`/accounts/me/sessions/${id}`),
+  /** Déconnecte tous les autres appareils (la session actuelle est conservée). */
+  revokeOtherSessions: () => api.delete('/accounts/me/sessions'),
 
   mfaSetup: () => api.post<MfaSetupDto>('/accounts/me/mfa/setup'),
+  /** État de la double authentification et nombre de codes de secours restants. */
+  mfaStatus: () => api.get<{ enabled: boolean; recovery_codes_left: number }>('/accounts/me/mfa'),
+  /** Nouveaux codes de secours (les anciens ne marchent plus) ; code à 6 chiffres requis. */
+  regenerateRecoveryCodes: (code: string) => api.post<string[]>('/accounts/me/mfa/recovery-codes', { code }),
   mfaEnable: (code: string) => api.post<{ user: SessionUser; recovery_codes: string[] }>('/accounts/me/mfa/enable', { code }),
   mfaDisable: (password: string) => api.post<SessionUser>('/accounts/me/mfa/disable', { password }),
 
@@ -63,6 +69,8 @@ export const profileApi = {
     api.post('/accounts/me/password', { current_password: currentPassword, new_password: newPassword }),
   changeEmail: (newEmail: string, password: string) => api.post('/accounts/me/email', { new_email: newEmail, password }),
   resendVerification: () => api.post('/accounts/me/verification'),
+  /** Export JSON immédiat de toutes les données (droit à la portabilité), réponse hors enveloppe. */
+  exportNowPath: () => '/accounts/me/export',
 };
 
 export const settingsApi = {
@@ -82,6 +90,8 @@ export const privacyApi = {
   setConsent: (purpose: string, granted: boolean) => api.put<ConsentDto[] | null>(`/privacy/consents/${purpose}`, { granted }),
   requests: () => api.get<PrivacyRequestDto[] | null>('/privacy/requests'),
   requestExport: () => api.post<PrivacyRequestDto>('/privacy/exports'),
+  /** Archive de l'export RGPD (réponse directe : voir downloadAuthenticated). */
+  exportDownloadPath: (requestId: string) => `/privacy/exports/${requestId}/download`,
   requestDeletion: (password: string, reason?: string) =>
     api.post<PrivacyRequestDto>('/privacy/deletion', { password, reason: reason ?? null, households: [] }),
   cancelDeletion: () => api.post<PrivacyRequestDto>('/privacy/deletion/cancel'),

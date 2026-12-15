@@ -18,6 +18,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Icon } from '@/components/icon';
 import { DARK, LIGHT, useScopedColors, type AppColors } from '@/constants/app-colors';
 import { FontFamily, Radius, Serene, Space } from '@/constants/design';
+import { hapticLight } from '@/lib/haptics';
 
 
 /** Petite pastille neutre (statut, partage…). */
@@ -125,7 +126,10 @@ export function PrimaryButton({ label, onPress, icon, disabled, style }: ButtonP
       accessibilityRole="button"
       accessibilityState={{ disabled: !!disabled }}
       disabled={disabled}
-      onPress={onPress}>
+      onPress={() => {
+        hapticLight();
+        onPress();
+      }}>
       {icon ? <Icon name={icon} size={22} color={c.solidText} /> : null}
       <Text style={styles.primaryText}>{label}</Text>
     </Pressable>
@@ -165,7 +169,10 @@ export function SecondaryButton({
         style,
       ]}
       accessibilityRole="button"
-      onPress={onPress}>
+      onPress={() => {
+        hapticLight();
+        onPress();
+      }}>
       {icon ? <Icon name={icon} size={20} color={color} /> : null}
       <Text style={[styles.secondaryText, { color }]}>{label}</Text>
     </Pressable>

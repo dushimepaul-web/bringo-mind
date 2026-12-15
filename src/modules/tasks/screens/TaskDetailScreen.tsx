@@ -220,7 +220,7 @@ export default function TaskDetailScreen() {
           <InfoRow
             icon={task.household ? 'group' : 'lock'}
             label={task.household ? `Partagée avec ${task.household}` : 'Espace'}
-            value={task.household ? sharedWith : 'Personnel, visible par vous seule'}
+            value={task.household ? sharedWith : 'Personnel, visible uniquement par vous'}
           />
           <InfoRow
             icon="notifications_active"
@@ -280,6 +280,15 @@ export default function TaskDetailScreen() {
           label={task.status === 'archived' ? 'Restaurer' : 'Archiver'}
           hint="La tâche quitte vos listes actives sans être supprimée."
           onPress={archive}
+        />
+        <SheetOption
+          icon="history"
+          label="Rappels, répétitions et historique"
+          hint="Rappels programmés, prochaines dates, qui a modifié quoi"
+          onPress={() => {
+            setSheet(null);
+            router.push({ pathname: '/tasks/activity', params: { id: task.id } });
+          }}
         />
         <SheetOption icon="delete" label="Supprimer" danger onPress={() => setSheet('delete')} />
       </BottomSheet>

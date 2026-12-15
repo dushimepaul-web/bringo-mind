@@ -28,6 +28,8 @@ function roleOf(dto: MessageDto): Message['from'] {
 }
 
 function hrefForAction(type: string): Href {
+  // Mode « api » : toute proposition passe par l'écran de validation des actions.
+  if (!IS_DEMO) return '/assistant/actions';
   if (type.includes('task')) return '/tasks';
   if (type.includes('event') || type.includes('calendar')) return '/calendar';
   if (type.includes('email') || type.includes('mail')) return '/integrations/email';
@@ -50,12 +52,22 @@ function cardOf(action: Record<string, unknown>): ActionCard {
 
 function toMessage(dto: MessageDto): Message {
   const actions = Array.isArray(dto.actions) ? dto.actions : [];
+  const attachments = Array.isArray(dto.attachments) ? dto.attachments : [];
   return {
     id: dto.id,
     from: roleOf(dto),
     text: dto.content,
     at: new Date(dto.created_at),
     ...(actions.length ? { cards: actions.map(cardOf) } : {}),
+    ...(attachments.length
+      ? {
+          attachments: attachments.map((attachment) => ({
+            id: String(attachment.id ?? ''),
+            name: String(attachment.file_name ?? 'Pièce jointe'),
+            mimeType: String(attachment.mime_type ?? ''),
+          })),
+        }
+      : {}),
   };
 }
 
@@ -107,18 +119,18 @@ async function waitForReply(conversationId: string): Promise<void> {
 }
 
 /** Envoie un message à Kora (crée la conversation au besoin) puis attend la réponse. */
-export async function sendAssistantMessage(text: string): Promise<void> {
+export async function sendAssistantMessage(text: string, attachmentIds?: string[]): Promise<void> {
   const clean = text.trim();
   if (!clean || state.busy || IS_DEMO) return;
   const local: Message = { id: `me-${Date.now()}`, from: 'me', text: clean, at: new Date() };
   emit({ messages: [...state.messages, local], busy: true });
   try {
     if (!state.conversationId) {
-      const posted = await assistantApi.create(clean);
+      const posted = await assistantApi.create(clean, attachmentIds);
       emit({ conversationId: posted.conversation_id });
       await waitForReply(posted.conversation_id);
     } else {
-      await assistantApi.send(state.conversationId, clean);
+      await assistantApi.send(state.conversationId, clean, attachmentIds);
       await waitForReply(state.conversationId);
     }
   } catch {
@@ -126,11 +138,22 @@ export async function sendAssistantMessage(text: string): Promise<void> {
   }
 }
 
-/** Nouvelle conversation : on repart de zéro (la prochaine question crée une conversation). */
+/**
+ * Nouvelle conversation : on repart de zéro (la prochaine question crée une conversation).
+ * L'ancienne reste sur le serveur et se retrouve dans « Mes conversations ».
+ */
 export function newAssistantConversation(): void {
-  if (!IS_DEMO) {
-    const id = state.conversationId;
-    if (id) void assistantApi.remove(id).catch(() => undefined);
-  }
   emit({ conversationId: null, messages: [], busy: false });
+}
+
+/** Ouvre une conversation existante (écran Conversations). */
+export async function openAssistantConversation(conversationId: string): Promise<void> {
+  if (IS_DEMO) return;
+  const detail = await assistantApi.get(conversationId);
+  emit({ conversationId: detail.id, messages: toMessages(detail), busy: false });
+}
+
+/** Si la conversation affichée est supprimée ou archivée ailleurs, on repart de zéro. */
+export function forgetAssistantConversation(conversationId: string): void {
+  if (state.conversationId === conversationId) emit({ conversationId: null, messages: [], busy: false });
 }

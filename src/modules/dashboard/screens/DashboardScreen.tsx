@@ -16,6 +16,9 @@ import { DARK, LIGHT, useAppColors, type AppColors } from '@/constants/app-color
 import { FontFamily, Radius } from '@/constants/design';
 import { useQuery } from '@/hooks/use-query';
 import { IS_DEMO } from '@/lib/config';
+import { initialsOf } from '@/lib/initials';
+import { useSession } from '@/lib/session';
+import { useUnreadCount } from '@/lib/unread-count';
 
 import { KoraRobot } from '../components/kora-robot';
 import { syncDashboard, useDashboard } from '../store';
@@ -76,7 +79,11 @@ const go = (href: Href) => () => router.push(href);
 
 function HomeHeader() {
   const { c, styles } = useHome();
-  const unread = useDashboard().unread;
+  const { user } = useSession();
+  const dashboardUnread = useDashboard().unread;
+  // Mode « api » : le compteur partagé (GET /notifications/unread-count), comme l'en-tête des autres écrans.
+  const sharedUnread = useUnreadCount();
+  const unread = IS_DEMO ? dashboardUnread : sharedUnread;
   return (
     <View style={styles.header}>
       <View style={styles.headerBrand}>
@@ -99,7 +106,7 @@ function HomeHeader() {
         <Pressable style={styles.account} accessibilityRole="button" accessibilityLabel="Mes informations personnelles" onPress={go('/profile/complete')}>
           <OutlineRing size={46} stroke={4}>
             <View style={styles.avatar}>
-              <Text style={styles.avatarText}>CM</Text>
+              <Text style={styles.avatarText}>{initialsOf(user?.full_name, user?.email)}</Text>
             </View>
           </OutlineRing>
           <Icon name="expand_more" size={22} color={c.link} />
@@ -284,10 +291,11 @@ function TodayCard() {
       <View style={styles.cardAccent} />
       <View style={styles.card}>
         <View style={styles.todayHead}>
-          <View style={styles.todayHeadLeft}>
+          <Pressable style={styles.todayHeadLeft} accessibilityRole="button" accessibilityLabel="Voir le briefing du jour" onPress={go('/dashboard/briefing')}>
             <Icon name="calendar_month" size={24} color={c.text} filled />
             <Text style={styles.cardTitle}>Aujourd’hui</Text>
-          </View>
+            <Icon name="chevron_right" size={22} color={c.link} />
+          </Pressable>
           <View style={styles.todayHeadRight}>
             <Text style={styles.todayDate}>{formatDateLabel(date)}</Text>
           </View>

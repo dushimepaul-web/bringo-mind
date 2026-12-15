@@ -1,14 +1,16 @@
 // Mobile - Déverrouillage biométrique | Module M09 Profil | Phase S8
 // Un seul état partagé avec le Profil ; les réglages s'appliquent tout de suite ; désactiver est confirmé.
+import * as Device from 'expo-device';
 import { useEffect, useState } from 'react';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { Icon } from '@/components/icon';
-import { BottomSheet, Chip, PrimaryButton, SecondaryButton, Tag, TopBar, UndoToast, useKitStyles } from '@/components/ui/kit';
+import { BottomSheet, Chip, PrimaryButton, SecondaryButton, TopBar, UndoToast, useKitStyles } from '@/components/ui/kit';
 import { FieldLabel, SettingsRow, SettingsSection, ToggleSwitch, settingsStyles } from '@/components/ui/settings';
 import { DARK, LIGHT, useScopedColors, type AppColors } from '@/constants/app-colors';
 import { FontFamily, Radius } from '@/constants/design';
+import { authenticateBiometric, detectBiometricSupport, type BiometricSupport } from '@/lib/biometrics';
 
 import { LOCK_DELAYS, profileActions, useProfileState } from '../store';
 
@@ -20,13 +22,24 @@ export default function BiometricSettingsScreen() {
   const [confirmOff, setConfirmOff] = useState(false);
   const [toast, setToast] = useState<{ text: string; undo?: () => void } | null>(null);
 
-  // Démo : la vérification Face ID prend un instant.
-  useEffect(() => {
-    if (test !== 'scanning') return undefined;
-    const timer = setTimeout(() => setTest('success'), 1200);
-    return () => clearTimeout(timer);
-  }, [test]);
+  const [support, setSupport] = useState<BiometricSupport | null>(null);
 
+  useEffect(() => {
+    let active = true;
+    detectBiometricSupport().then((value) => active && setSupport(value));
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const runTest = async () => {
+    setTest('scanning');
+    const ok = await authenticateBiometric('Vérifier votre identité', false);
+    setTest(ok ? 'success' : 'idle');
+  };
+
+  const supported = support?.available === true && support?.enrolled === true;
+  const label = support?.kind === 'fingerprint' ? 'empreinte digitale' : 'Face ID';
   const off = !biometric;
 
   return (
@@ -34,40 +47,36 @@ export default function BiometricSettingsScreen() {
       <TopBar title="Déverrouillage biométrique" fallback="/profile" />
       <ScrollView contentContainerStyle={[kitStyles.content, styles.content]} showsVerticalScrollIndicator={false}>
         <View style={[kitStyles.card, styles.hero]}>
-          <View style={[styles.faceId, off && styles.faceIdOff, test === 'success' && styles.faceIdOk]}>
+          <View style={[styles.faceId, (off || !supported) && styles.faceIdOff, test === 'success' && styles.faceIdOk]}>
             <Icon
-              name={test === 'success' ? 'check' : 'face'}
+              name={test === 'success' ? 'check' : support?.kind === 'fingerprint' ? 'fingerprint' : 'face'}
               size={44}
-              color={off ? c.muted : c.solidText}
+              color={off || !supported ? c.muted : c.solidText}
             />
           </View>
-          <Text style={styles.heroTitle}>{off ? 'Face ID désactivé' : 'Face ID activé'}</Text>
+          <Text style={styles.heroTitle}>{!supported ? 'Biométrie non disponible' : off ? `${label} désactivé` : `${label} activé`}</Text>
           <Text style={[kitStyles.muted, styles.center]}>
-            {off
-              ? 'L’app s’ouvre avec votre mot de passe.'
-              : 'Déverrouillez Bringo Mind et confirmez les actions sensibles avec votre visage.'}
+            {!supported
+              ? 'Ce téléphone ne propose pas Face ID ni empreinte, ou aucune n’est enregistrée.'
+              : off
+                ? `Activez le déverrouillage pour protéger l’app avec votre ${label}.`
+                : 'Déverrouillez Bringo Mind et confirmez les actions sensibles.'}
           </Text>
-          {off ? (
-            <PrimaryButton
-              label="Activer Face ID"
-              icon="face"
-              style={styles.heroButton}
-              onPress={() => {
-                profileActions.setBiometric(true);
-                setToast({ text: 'Face ID activé' });
-              }}
-            />
+          {!supported ? (
+            <PrimaryButton label="Non disponible" icon="block" style={styles.heroButton} disabled onPress={() => undefined} />
+          ) : off ? (
+            <PrimaryButton label={`Activer ${label}`} icon="verified_user" style={styles.heroButton} onPress={() => profileActions.setBiometric(true)} />
           ) : (
             <SecondaryButton
-              label={test === 'success' ? 'Identité vérifiée' : test === 'scanning' ? 'Vérification…' : 'Tester Face ID'}
+              label={test === 'success' ? 'Identité vérifiée' : test === 'scanning' ? 'Vérification…' : `Tester ${label}`}
               icon={test === 'success' ? 'verified' : 'play_arrow'}
               style={styles.heroButton}
-              onPress={() => setTest(test === 'scanning' ? 'scanning' : 'scanning')}
+              onPress={() => void runTest()}
             />
           )}
         </View>
 
-        <SettingsSection title="Réglages" icon="tune" footer={off ? 'Activez Face ID pour modifier ces réglages.' : undefined}>
+        <SettingsSection title="Réglages" icon="tune" footer={off ? 'Ces réglages seront disponibles avec le déverrouillage biométrique.' : undefined}>
           <SettingsRow
             first
             icon="lock_open"
@@ -131,9 +140,8 @@ export default function BiometricSettingsScreen() {
           <SettingsRow
             first
             icon="phone_iphone"
-            title="iPhone 15"
-            subtitle="Face ID disponible • iOS 18"
-            right={<Tag label="Compatible" icon="check" tone="success" />}
+            title={Device.modelName ?? 'Ce téléphone'}
+            subtitle={[Device.osName, Device.osVersion].filter(Boolean).join(' ') || undefined}
           />
         </SettingsSection>
 

@@ -328,6 +328,15 @@ export default function CalendarScreen() {
           />
         ))}
         {query.trim() && results.length === 0 ? <Text style={styles.noResult}>Aucun événement ne correspond.</Text> : null}
+        <SheetOption
+          icon="schedule"
+          label="Heures de travail et chevauchements"
+          hint="Plage des créneaux proposés, événements qui se chevauchent"
+          onPress={() => {
+            setSearchOpen(false);
+            router.push('/calendar/settings');
+          }}
+        />
       </BottomSheet>
 
       {/* Actions d'un événement (⋯) */}

@@ -10,13 +10,16 @@ import { OutlineRing } from '@/components/rings';
 import { ThemeToggle } from '@/components/theme-toggle';
 import { DARK, LIGHT, useDarkModeSupported, useScopedColors, type AppColors } from '@/constants/app-colors';
 import { FontFamily, Radius } from '@/constants/design';
-
-/** Démo : notifications non lues. */
-const UNREAD = 3;
+import { initialsOf } from '@/lib/initials';
+import { useSession } from '@/lib/session';
+import { useUnreadCount } from '@/lib/unread-count';
 
 export function AppHeader() {
   const { c, styles } = useLook();
   const themable = useDarkModeSupported();
+  const { user } = useSession();
+  // Démo : 3 non lues ; mode « api » : GET /notifications/unread-count, mis à jour par le module Notifications.
+  const unread = useUnreadCount();
   return (
     <View style={styles.header}>
       <BrandLogo size={50} />
@@ -25,17 +28,19 @@ export function AppHeader() {
         <Pressable
           style={styles.bell}
           accessibilityRole="button"
-          accessibilityLabel={`Notifications, ${UNREAD} non lues`}
+          accessibilityLabel={`Notifications, ${unread} non lues`}
           onPress={() => router.push('/notifications')}>
           <Icon name="notifications" size={30} color={c.text} />
-          <View style={styles.badge}>
-            <Text style={styles.badgeText}>{UNREAD}</Text>
-          </View>
+          {unread > 0 ? (
+            <View style={styles.badge}>
+              <Text style={styles.badgeText}>{unread > 9 ? '9+' : unread}</Text>
+            </View>
+          ) : null}
         </Pressable>
         <Pressable style={styles.account} accessibilityRole="button" accessibilityLabel="Mes informations personnelles" onPress={() => router.push('/profile/complete')}>
           <OutlineRing size={46} stroke={4}>
             <View style={styles.avatar}>
-              <Text style={styles.avatarText}>CM</Text>
+              <Text style={styles.avatarText}>{initialsOf(user?.full_name, user?.email)}</Text>
             </View>
           </OutlineRing>
           <Icon name="expand_more" size={22} color={c.link} />

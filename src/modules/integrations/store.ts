@@ -25,20 +25,35 @@ type Snapshot = {
   flash: { text: string; undo?: () => void } | null;
 };
 
-let state: Snapshot = {
-  gmail: true,
-  calendar: true,
-  outlook: false,
-  lastSync: new Date(DEMO_TODAY.getTime() - 12 * 60000),
-  permissions: { read: true, extract: true, attachments: true },
-  senders: SENDERS,
-  known: SENDERS,
-  calendars: { personal: true, work: false, family: true },
-  twoWay: false,
-  emails: DEMO_EMAILS,
-  conflicts: DEMO_CONFLICTS,
-  flash: null,
-};
+let state: Snapshot = IS_DEMO
+  ? {
+      gmail: true,
+      calendar: true,
+      outlook: false,
+      lastSync: new Date(DEMO_TODAY.getTime() - 12 * 60000),
+      permissions: { read: true, extract: true, attachments: true },
+      senders: SENDERS,
+      known: SENDERS,
+      calendars: { personal: true, work: false, family: true },
+      twoWay: false,
+      emails: DEMO_EMAILS,
+      conflicts: DEMO_CONFLICTS,
+      flash: null,
+    }
+  : {
+      gmail: false,
+      calendar: false,
+      outlook: false,
+      lastSync: new Date(0),
+      permissions: { read: false, extract: false, attachments: false },
+      senders: [],
+      known: [],
+      calendars: { personal: false, work: false, family: false },
+      twoWay: false,
+      emails: [],
+      conflicts: [],
+      flash: null,
+    };
 const listeners = new Set<() => void>();
 
 function emit(next: Partial<Snapshot>) {

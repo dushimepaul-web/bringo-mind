@@ -114,9 +114,12 @@ export async function syncBilling(): Promise<void> {
   }
 }
 
-/** Change d'offre, résilie ou reprend l'abonnement. */
+/** Change d'offre, résilie, reprend, paie ou gère l'abonnement. */
 export const billingActions = {
   change: (planCode: string) => subscriptionsApi.change(planCode),
   cancel: () => subscriptionsApi.cancel(),
   resume: () => subscriptionsApi.resume(),
+  checkout: (planCode: string) => subscriptionsApi.checkout(planCode),
+  portal: () => subscriptionsApi.portal(),
+  downloadInvoice: (invoiceId: string) => subscriptionsApi.invoiceDownload(invoiceId),
 };

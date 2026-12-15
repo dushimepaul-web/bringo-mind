@@ -1,6 +1,6 @@
 // S-15 - Création / édition d'événement | Module M07 Rendez-vous et calendrier | Phase S6
 import { router, useLocalSearchParams, usePathname } from 'expo-router';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   KeyboardAvoidingView,
   Platform,
@@ -39,6 +39,7 @@ import {
   freeSlots,
   timeZoneLabel,
 } from '../data';
+import { calendarApi, type SlotConflictDto } from '../services/calendar.service';
 import { eventActions, useCalendarState, useEvent } from '../store';
 import type { CalendarEvent, EventDraft } from '../types';
 
@@ -89,7 +90,7 @@ export default function EventFormScreen() {
   }>();
   const isEdit = pathname.includes('/edit');
   const existing = useEvent(isEdit ? params.id : undefined);
-  const { events, household } = useCalendarState();
+  const { events, household, workHours } = useCalendarState();
   const [guestText, setGuestText] = useState('');
   const insets = useSafeAreaInsets();
 
@@ -130,8 +131,36 @@ export default function EventFormScreen() {
   const canSave = draft.title.trim().length > 0 && !endError;
 
   const slot = { start: draft.start, end: draft.end, allDay: draft.allDay, id: existing?.id };
-  const conflicts = conflictsFor(slot, events);
-  const suggestions = conflicts.length > 0 ? freeSlots(slot, events) : [];
+  const localConflicts = conflictsFor(slot, events);
+  // Vérification serveur (événements de tous les mois, agendas connectés et tâches à heure fixe), légèrement différée.
+  const [serverConflicts, setServerConflicts] = useState<SlotConflictDto[]>([]);
+  const slotKey = `${draft.start.toISOString()}|${draft.end.toISOString()}|${draft.allDay}`;
+  useEffect(() => {
+    if (draft.allDay || draft.end.getTime() <= draft.start.getTime()) return;
+    let active = true;
+    const timer = setTimeout(() => {
+      calendarApi
+        .checkSlot(draft.start, draft.end, existing?.id && !existing.id.startsWith('local-') ? existing.id : undefined)
+        .then((items) => active && setServerConflicts(items ?? []))
+        .catch(() => active && setServerConflicts([]));
+    }, 400);
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
+    // slotKey résume le créneau ; l'identifiant de l'événement ne change pas pendant la saisie.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [slotKey]);
+  const conflicts: { title: string; start: Date; end: Date }[] = draft.allDay
+    ? []
+    : localConflicts.length > 0
+      ? localConflicts
+      : serverConflicts.map((item) => ({
+          title: item.type === 'task' ? `Tâche : ${item.title}` : item.title,
+          start: new Date(item.starts_at),
+          end: new Date(item.ends_at),
+        }));
+  const suggestions = conflicts.length > 0 ? freeSlots(slot, events, 3, workHours) : [];
 
 
   const set = <K extends keyof EventDraft>(key: K, value: EventDraft[K]) =>

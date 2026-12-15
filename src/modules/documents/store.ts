@@ -6,15 +6,20 @@ import { userMessage } from '@/lib/api';
 import { IS_DEMO } from '@/lib/config';
 
 import { DEMO_DOCUMENTS, scannedDocument } from './data';
-import { categoryIdOf, documentsApi, toDocument, type DocumentCategoryDto, type DocumentDto } from './services/documents.service';
+import { categoryIdOf, documentsApi, familyOf, toDocument, type DocumentCategoryDto, type DocumentDto } from './services/documents.service';
 import type { DocCategory, DocItem, DocScope } from './types';
 
 type Snapshot = {
   documents: DocItem[];
   flash: { text: string; undo?: () => void } | null;
+  /** Mode « api » : catégories réelles du serveur. */
+  categories: DocumentCategoryDto[];
+  /** Mode « api » : foyer actif (partage des documents), ou null sans foyer. */
+  household: { id: string; name: string } | null;
 };
 
-let state: Snapshot = { documents: DEMO_DOCUMENTS, flash: null };
+// Mode « api » : liste vide jusqu'à la réponse du serveur (jamais de documents de démonstration).
+let state: Snapshot = { documents: IS_DEMO ? DEMO_DOCUMENTS : [], flash: null, categories: [], household: null };
 let categories: DocumentCategoryDto[] = [];
 const listeners = new Set<() => void>();
 
@@ -58,7 +63,7 @@ export function useDocumentsState(): Snapshot {
 export function useDocument(id: string | undefined): DocItem | undefined {
   const { documents } = useDocumentsState();
   // Sans identifiant (lien générique), on ouvre le document à vérifier.
-  return documents.find((doc) => doc.id === (id ?? 'engie'));
+  return documents.find((doc) => doc.id === (id ?? (IS_DEMO ? 'engie' : '')));
 }
 
 export const documentActions = {
@@ -78,12 +83,34 @@ export const documentActions = {
       () => update(id, before),
     );
   },
-  setScope(id: string, scope: DocScope): () => void {
-    const previous = state.documents.find((doc) => doc.id === id)?.scope;
-    update(id, { scope });
-    return () => previous && update(id, { scope: previous });
+  /** Mode « api » : range le document dans une catégorie du serveur (null = sans catégorie). */
+  moveTo(id: string, categoryId: string | null) {
+    const before = state.documents.find((doc) => doc.id === id);
+    if (!before) return;
+    const found = state.categories.find((entry) => entry.id === categoryId);
+    update(id, { categoryId, categoryName: found?.name ?? 'Non classé', category: familyOf(found?.name) });
+    remote(() => documentsApi.update(id, before.version ?? 1, { category_id: categoryId }), (dto) => replace(id, dto), () => update(id, before));
   },
-  /** Archiver un document (corbeille). */
+  /** Personnel ↔ partagé avec le foyer (mode « api » : PATCH household_id). */
+  setScope(id: string, scope: DocScope): () => void {
+    const before = state.documents.find((doc) => doc.id === id);
+    if (!before) return () => undefined;
+    update(id, { scope });
+    const send = (target: DocScope) => {
+      const current = state.documents.find((doc) => doc.id === id);
+      remote(
+        () => documentsApi.update(id, current?.version ?? before.version ?? 1, { household_id: target === 'household' ? (state.household?.id ?? null) : null }),
+        (dto) => replace(id, dto),
+        () => update(id, { scope: before.scope }),
+      );
+    };
+    send(scope);
+    return () => {
+      update(id, { scope: before.scope });
+      send(before.scope);
+    };
+  },
+  /** Archiver un document (POST /archive : masqué de la liste, conservé ; ≠ corbeille). */
   archive(id: string): () => void {
     const before = state.documents.find((doc) => doc.id === id);
     if (!before) return () => undefined;
@@ -119,6 +146,26 @@ export const documentActions = {
     remote(() => documentsApi.remove(id), () => undefined, putBack);
     return putBack;
   },
+  /**
+   * Envoie un fichier choisi sur le téléphone (DOC-001 → PUT signé → confirm), puis l'ajoute en tête.
+   * Démo : ajoute la quittance de démonstration. Renvoie l'identifiant du document créé.
+   */
+  async upload(file: { uri: string; name: string; mimeType: string }): Promise<string> {
+    if (IS_DEMO) return documentActions.scan();
+    const { documentId } = await documentsApi.upload(file);
+    const dto = await documentsApi.get(documentId);
+    emit({ documents: [toDocument(dto, categories), ...state.documents.filter((doc) => doc.id !== documentId)] });
+    return documentId;
+  },
+  /** Remplace un document après une action serveur (analyse, consentement IA, échéance…). */
+  applyRemote(dto: DocumentDto) {
+    if (state.documents.some((doc) => doc.id === dto.id)) replace(dto.id, dto);
+    else emit({ documents: [toDocument(dto, categories), ...state.documents] });
+  },
+  /** Retire un document de la liste locale (passé en corbeille ou supprimé ailleurs). */
+  forget(id: string) {
+    emit({ documents: state.documents.filter((doc) => doc.id !== id) });
+  },
   /** Démo : un scan ajoute une quittance à vérifier. */
   scan(): string {
     const doc = scannedDocument();
@@ -130,10 +177,58 @@ export const documentActions = {
   },
 };
 
-/** Charge les documents depuis l'API (mode « api ») ; ne fait rien en démo. */
+/** Charge les documents, les catégories et le foyer depuis l'API (mode « api ») ; ne fait rien en démo. */
 export async function syncDocuments(): Promise<void> {
   if (IS_DEMO) return;
-  const [items, cats] = await Promise.all([documentsApi.list(), documentsApi.categories()]);
-  categories = cats;
-  emit({ documents: items.map((dto) => toDocument(dto, categories)) });
+  const [items, cats, household] = await Promise.all([
+    documentsApi.list(),
+    documentsApi.categories(),
+    documentsApi.household().catch(() => null),
+  ]);
+  categories = cats ?? [];
+  emit({ documents: items.map((dto) => toDocument(dto, categories)), categories, household });
 }
+
+/** Mode « api » : charge un document absent de la liste (lien direct). Ne lève pas d'erreur. */
+export async function ensureDocument(id: string): Promise<void> {
+  if (IS_DEMO || state.documents.some((doc) => doc.id === id)) return;
+  try {
+    if (!categories.length) {
+      categories = (await documentsApi.categories()) ?? [];
+      emit({ categories });
+    }
+    documentActions.applyRemote(await documentsApi.get(id));
+  } catch {
+    // Introuvable ou hors ligne : l'écran affiche « Document introuvable ».
+  }
+}
+
+/** Recalcule le nom de catégorie affiché sur chaque document (après renommage ou suppression). */
+function relabel() {
+  emit({
+    categories,
+    documents: state.documents.map((doc) => {
+      const found = categories.find((entry) => entry.id === doc.categoryId);
+      return found ? { ...doc, categoryName: found.name, category: familyOf(found.name) } : { ...doc, categoryId: null, categoryName: 'Non classé' };
+    }),
+  });
+}
+
+/** Gestion des catégories du serveur (écran « Gérer les catégories »). Lèvent l'erreur pour l'écran. */
+export const categoryActions = {
+  async create(name: string) {
+    const dto = await documentsApi.createCategory(name.trim());
+    categories = [...categories, dto];
+    relabel();
+  },
+  async rename(id: string, name: string) {
+    const dto = await documentsApi.renameCategory(id, name.trim());
+    categories = categories.map((entry) => (entry.id === id ? dto : entry));
+    relabel();
+  },
+  async remove(id: string) {
+    await documentsApi.deleteCategory(id);
+    categories = categories.filter((entry) => entry.id !== id);
+    relabel();
+  },
+};

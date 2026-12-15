@@ -1,2 +1,9 @@
 export { default as DocumentListScreen } from './screens/DocumentListScreen';
 export { default as DocumentDetailScreen } from './screens/DocumentDetailScreen';
+export { default as DocumentToolsScreen } from './screens/DocumentToolsScreen';
+export { default as DocumentTrashScreen } from './screens/DocumentTrashScreen';
+export { default as InboxScreen } from './screens/InboxScreen';
+export { default as ExtractionReviewScreen } from './screens/ExtractionReviewScreen';
+export { default as VaultScreen } from './screens/VaultScreen';
+export { default as VaultRecordScreen } from './screens/VaultRecordScreen';
+export { default as DocumentCategoriesScreen } from './screens/DocumentCategoriesScreen';

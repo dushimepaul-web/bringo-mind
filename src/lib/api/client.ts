@@ -30,6 +30,8 @@ export type RequestOptions = {
   method?: HttpMethod;
   /** Corps sérialisé en JSON. */
   body?: unknown;
+  /** Corps multipart (fichier audio, etc.) : envoyé tel quel, sans Content-Type JSON. */
+  form?: FormData;
   query?: Record<string, QueryValue | QueryValue[]>;
   /** false pour les endpoints publics (login, register, reset...). Défaut : true. */
   auth?: boolean;
@@ -230,6 +232,7 @@ async function send(path: string, options: RequestOptions): Promise<unknown> {
   const {
     method = 'GET',
     body,
+    form,
     query,
     auth = true,
     signal,
@@ -252,7 +255,7 @@ async function send(path: string, options: RequestOptions): Promise<unknown> {
       'X-Request-Id': requestId,
       ...extraHeaders,
     };
-    if (body !== undefined) {
+    if (body !== undefined && !form) {
       headers['Content-Type'] = 'application/json';
     }
     if (idempotencyKey) {
@@ -264,7 +267,7 @@ async function send(path: string, options: RequestOptions): Promise<unknown> {
     }
     return fetchWithTimeout(
       url,
-      { method, headers, body: body === undefined ? undefined : JSON.stringify(body) },
+      { method, headers, body: form ?? (body === undefined ? undefined : JSON.stringify(body)) },
       timeoutMs,
       signal,
     );
@@ -304,4 +307,7 @@ export const api = {
     apiRequest<T>(path, { ...options, method: 'PUT', body }),
   delete: <T = void>(path: string, options?: Omit<RequestOptions, 'method' | 'body'>) =>
     apiRequest<T>(path, { ...options, method: 'DELETE' }),
+  /** POST multipart/form-data (le navigateur ou le moteur natif pose la frontière lui-même). */
+  upload: <T>(path: string, form: FormData, options?: Omit<RequestOptions, 'method' | 'body' | 'form'>) =>
+    apiRequest<T>(path, { timeoutMs: 120_000, ...options, method: 'POST', form }),
 };

@@ -1,20 +1,25 @@
 // S-26 - Détail d'un document | Module M11 Documents | Phase S9
 // Le bon document à chaque fois ; Kora propose, la personne vérifie ; actions reliées aux autres modules.
 import { router, useLocalSearchParams } from 'expo-router';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { Icon } from '@/components/icon';
 import { BottomSheet, IconButton, PrimaryButton, SecondaryButton, SheetOption, TopBar, UndoToast, useKitStyles } from '@/components/ui/kit';
 import { RadioRow, SettingsRow, SettingsSection } from '@/components/ui/settings';
+import { LoadingState } from '@/components/ui/states';
 import { DARK, LIGHT, useScopedColors, type AppColors } from '@/constants/app-colors';
 import { FontFamily } from '@/constants/design';
+import { userMessage } from '@/lib/api';
+import { IS_DEMO } from '@/lib/config';
 import { addDays, atTime, formatDay } from '@/lib/demo-dates';
 
 import { DocIcon, ScopeTag } from '../components/document-ui';
 import { CATEGORIES, CATEGORIES_DARK, HOUSEHOLD_NAME, addedLabel, percent } from '../data';
-import { documentActions, useDocument } from '../store';
+import { downloadDocument, shareDocument } from '../file-actions';
+import { documentsApi } from '../services/documents.service';
+import { documentActions, ensureDocument, useDocument, useDocumentsState } from '../store';
 import type { DocCategory, DocScope } from '../types';
 
 type Sheet = 'menu' | 'rename' | 'move' | 'edit' | 'delete' | { scope: DocScope } | null;
@@ -25,11 +30,36 @@ export default function DocumentDetailScreen() {
   const kitStyles = useKitStyles();
   const { id } = useLocalSearchParams<{ id?: string }>();
   const doc = useDocument(id);
+  const { categories: serverCategories, household } = useDocumentsState();
+  const [loading, setLoading] = useState(!IS_DEMO && !doc && !!id);
+
+  // Mode « api » : document ouvert par un lien (notification, coffre…) mais pas encore dans la liste.
+  useEffect(() => {
+    if (IS_DEMO || doc || !id) return;
+    let active = true;
+    void ensureDocument(id).finally(() => active && setLoading(false));
+    return () => {
+      active = false;
+    };
+  }, [doc, id]);
   const [sheet, setSheet] = useState<Sheet>(null);
   const [toast, setToast] = useState<{ text: string; undo?: () => void } | null>(null);
   const [name, setName] = useState('');
   const [fields, setFields] = useState<Record<string, string>>({});
   const [focus, setFocus] = useState<string | null>(null);
+  const [reauthTarget, setReauthTarget] = useState<(() => void) | null>(null);
+  const [reauthPassword, setReauthPassword] = useState('');
+  const [reauthError, setReauthError] = useState<string | null>(null);
+  const [reauthBusy, setReauthBusy] = useState(false);
+
+  if (!doc && loading) {
+    return (
+      <SafeAreaView style={kitStyles.safe} edges={['top']}>
+        <TopBar title="Document" fallback="/documents" />
+        <LoadingState rows={3} />
+      </SafeAreaView>
+    );
+  }
 
   if (!doc) {
     return (
@@ -48,6 +78,9 @@ export default function DocumentDetailScreen() {
   }
 
   const category = categoryStyles[doc.category];
+  const categoryLabel = doc.categoryName ?? category.label;
+  // Démo : foyer « Martin » ; mode « api » : foyer réel de la personne (null si elle n'en a pas).
+  const householdName = IS_DEMO ? HOUSEHOLD_NAME : (household?.name ?? null);
   const close = () => setSheet(null);
   const openEdit = () => {
     setFields(Object.fromEntries((doc.extracted ?? []).map((field) => [field.key, field.value])));
@@ -55,6 +88,35 @@ export default function DocumentDetailScreen() {
   };
   // Rappel deux jours avant l'échéance, à 9h00.
   const reminderAt = doc.due ? atTime(addDays(doc.due.date, -2), 9) : undefined;
+
+  // Document sensible : on exige une confirmation d'identité avant de partager ou télécharger.
+  const requireReauth = (run: () => void) => {
+    if (IS_DEMO || !doc.sensitive) {
+      run();
+      return;
+    }
+    setReauthPassword('');
+    setReauthError(null);
+    setReauthTarget(() => run);
+  };
+
+  const confirmReauth = () => {
+    if (!reauthTarget || reauthBusy) return;
+    setReauthBusy(true);
+    setReauthError(null);
+    void documentsApi
+      .reauthenticate(reauthPassword)
+      .then(() => {
+        const run = reauthTarget;
+        setReauthTarget(null);
+        setReauthBusy(false);
+        run();
+      })
+      .catch((error: unknown) => {
+        setReauthError(userMessage(error));
+        setReauthBusy(false);
+      });
+  };
 
   return (
     <SafeAreaView style={kitStyles.safe} edges={['top']}>
@@ -74,17 +136,41 @@ export default function DocumentDetailScreen() {
           </View>
           <Text style={styles.title}>{doc.title}</Text>
           <Text style={[kitStyles.muted, styles.center]}>
-            {doc.size} • ajouté {addedLabel(doc.addedAt)} par {doc.addedBy}
+            {doc.size} • ajouté {addedLabel(doc.addedAt)}
+            {doc.addedBy ? ` par ${doc.addedBy}` : ''}
           </Text>
           <View style={styles.tags}>
-            <Text style={[styles.category, { color: category.fg }]}>{category.label}</Text>
+            <Text style={[styles.category, { color: category.fg }]}>{categoryLabel}</Text>
             <ScopeTag doc={doc} />
           </View>
           {doc.status ? <Text style={styles.status}>{doc.status}</Text> : null}
           {/* Barre d'actions, comme la galerie du téléphone */}
           <View style={styles.actionBar}>
-            <ActionButton icon="ios_share" label="Partager" onPress={() => setToast({ text: 'Démo : feuille de partage du téléphone' })} />
-            <ActionButton icon="download" label="Télécharger" onPress={() => setToast({ text: 'Démo : document téléchargé' })} />
+            <ActionButton
+              icon="ios_share"
+              label="Partager"
+              onPress={() =>
+                requireReauth(() =>
+                  IS_DEMO
+                    ? setToast({ text: 'Démo : feuille de partage du téléphone' })
+                    : void shareDocument(doc).then((text) => text && setToast({ text })),
+                )
+              }
+            />
+            <ActionButton
+              icon="download"
+              label="Télécharger"
+              onPress={() =>
+                requireReauth(() => {
+                  if (IS_DEMO) {
+                    setToast({ text: 'Démo : document téléchargé' });
+                    return;
+                  }
+                  setToast({ text: 'Téléchargement…' });
+                  void downloadDocument(doc).then((text) => setToast({ text }));
+                })
+              }
+            />
             <ActionButton
               icon="notifications"
               label="Rappel"
@@ -142,7 +228,13 @@ export default function DocumentDetailScreen() {
         <SettingsSection
           title="Qui peut le voir"
           icon="visibility"
-          footer={doc.scope === 'household' ? `Visible par les membres de ${HOUSEHOLD_NAME}.` : 'Visible uniquement par vous.'}>
+          footer={
+            doc.scope === 'household'
+              ? `Visible par les membres de ${householdName ?? 'votre foyer'}.`
+              : householdName
+                ? 'Visible uniquement par vous.'
+                : 'Visible uniquement par vous. Créez ou rejoignez un foyer pour partager vos documents.'
+          }>
           <RadioRow
             first
             title="Personnel"
@@ -150,12 +242,14 @@ export default function DocumentDetailScreen() {
             selected={doc.scope === 'personal'}
             onPress={() => doc.scope !== 'personal' && setSheet({ scope: 'personal' })}
           />
-          <RadioRow
-            title={`Partagé avec ${HOUSEHOLD_NAME}`}
-            subtitle="Thomas pourra le voir et le télécharger"
-            selected={doc.scope === 'household'}
-            onPress={() => doc.scope !== 'household' && setSheet({ scope: 'household' })}
-          />
+          {householdName ? (
+            <RadioRow
+              title={`Partagé avec ${householdName}`}
+              subtitle={IS_DEMO ? 'Thomas pourra le voir et le télécharger' : 'Les membres du foyer pourront le voir et le télécharger'}
+              selected={doc.scope === 'household'}
+              onPress={() => doc.scope !== 'household' && setSheet({ scope: 'household' })}
+            />
+          ) : null}
         </SettingsSection>
 
         {doc.linked ? (
@@ -233,7 +327,7 @@ export default function DocumentDetailScreen() {
       </ScrollView>
 
       {/* Plus d'actions */}
-      <BottomSheet visible={sheet === 'menu'} title={doc.title} subtitle={`${category.label} • ${doc.size}`} onClose={close}>
+      <BottomSheet visible={sheet === 'menu'} title={doc.title} subtitle={`${categoryLabel} • ${doc.size}`} onClose={close}>
         <SheetOption
           icon="edit"
           label="Renommer"
@@ -242,7 +336,31 @@ export default function DocumentDetailScreen() {
             setSheet('rename');
           }}
         />
-        <SheetOption icon="drive_file_move" label="Changer de catégorie" hint={`Actuellement : ${category.label}`} onPress={() => setSheet('move')} />
+        <SheetOption icon="drive_file_move" label="Changer de catégorie" hint={`Actuellement : ${categoryLabel}`} onPress={() => setSheet('move')} />
+        <SheetOption
+          icon="tune"
+          label="Analyse, versions et partage"
+          hint="Résumé, consentement IA, échéance, lien, coffre-fort"
+          onPress={() => {
+            close();
+            router.push({ pathname: '/documents/tools', params: { id: doc.id } });
+          }}
+        />
+        {!IS_DEMO ? (
+          <SheetOption
+            icon="archive"
+            label="Archiver"
+            hint="Masqué de la liste, retrouvable dans Corbeille et archives"
+            onPress={() => {
+              close();
+              const undo = documentActions.archive(doc.id);
+              // Le message (avec « Annuler ») s'affiche sur la liste, où l'on revient.
+              documentActions.setFlash({ text: 'Document archivé', undo });
+              if (router.canGoBack()) router.back();
+              else router.replace('/documents');
+            }}
+          />
+        ) : null}
         <SheetOption icon="delete" label="Supprimer" danger onPress={() => setSheet('delete')} />
       </BottomSheet>
 
@@ -272,20 +390,45 @@ export default function DocumentDetailScreen() {
       {/* Changer de catégorie */}
       <BottomSheet visible={sheet === 'move'} title="Changer de catégorie" onClose={close}>
         <View style={styles.list}>
-          {(Object.keys(CATEGORIES) as DocCategory[]).map((key, index) => (
-            <RadioRow
-              key={key}
-              first={index === 0}
-              title={CATEGORIES[key].label}
-              selected={doc.category === key}
+          {IS_DEMO
+            ? (Object.keys(CATEGORIES) as DocCategory[]).map((key, index) => (
+                <RadioRow
+                  key={key}
+                  first={index === 0}
+                  title={CATEGORIES[key].label}
+                  selected={doc.category === key}
+                  onPress={() => {
+                    const previous = doc.category;
+                    documentActions.move(doc.id, key);
+                    close();
+                    setToast({ text: `Déplacé dans ${CATEGORIES[key].label}`, undo: () => documentActions.move(doc.id, previous) });
+                  }}
+                />
+              ))
+            : [...serverCategories, { id: null, name: 'Non classé' }].map((entry, index) => (
+                <RadioRow
+                  key={entry.id ?? 'none'}
+                  first={index === 0}
+                  title={entry.name}
+                  selected={(doc.categoryId ?? null) === entry.id}
+                  onPress={() => {
+                    const previous = doc.categoryId ?? null;
+                    documentActions.moveTo(doc.id, entry.id);
+                    close();
+                    setToast({ text: `Déplacé dans ${entry.name}`, undo: () => documentActions.moveTo(doc.id, previous) });
+                  }}
+                />
+              ))}
+          {!IS_DEMO ? (
+            <SecondaryButton
+              label="Gérer les catégories"
+              icon="create_new_folder"
               onPress={() => {
-                const previous = doc.category;
-                documentActions.move(doc.id, key);
                 close();
-                setToast({ text: `Déplacé dans ${CATEGORIES[key].label}`, undo: () => documentActions.move(doc.id, previous) });
+                router.push('/documents/categories');
               }}
             />
-          ))}
+          ) : null}
         </View>
       </BottomSheet>
 
@@ -319,10 +462,12 @@ export default function DocumentDetailScreen() {
       {/* Changer qui peut voir le document */}
       <BottomSheet
         visible={typeof sheet === 'object' && sheet !== null}
-        title={typeof sheet === 'object' && sheet?.scope === 'household' ? `Partager avec ${HOUSEHOLD_NAME} ?` : 'Rendre ce document personnel ?'}
+        title={typeof sheet === 'object' && sheet?.scope === 'household' ? `Partager avec ${householdName ?? 'le foyer'} ?` : 'Rendre ce document personnel ?'}
         subtitle={
           typeof sheet === 'object' && sheet?.scope === 'household'
-            ? 'Thomas pourra voir et télécharger ce document.'
+            ? IS_DEMO
+              ? 'Thomas pourra voir et télécharger ce document.'
+              : 'Les membres du foyer pourront voir et télécharger ce document.'
             : 'Les membres du foyer ne le verront plus.'
         }
         onClose={close}>
@@ -358,6 +503,33 @@ export default function DocumentDetailScreen() {
           }}
         />
         <SecondaryButton label="Garder le document" onPress={close} />
+      </BottomSheet>
+
+      {/* Confirmation d'identité (document sensible) */}
+      <BottomSheet
+        visible={!!reauthTarget}
+        title="Document sensible"
+        subtitle="Confirmez votre mot de passe pour y accéder."
+        onClose={() => setReauthTarget(null)}>
+        <TextInput
+          style={[kitStyles.input, focus === 'reauth' && kitStyles.inputFocused]}
+          value={reauthPassword}
+          onChangeText={setReauthPassword}
+          onFocus={() => setFocus('reauth')}
+          onBlur={() => setFocus(null)}
+          secureTextEntry
+          autoCapitalize="none"
+          autoComplete="current-password"
+          selectionColor={c.link}
+          accessibilityLabel="Mot de passe"
+        />
+        {reauthError ? <Text style={styles.reauthError}>{reauthError}</Text> : null}
+        <PrimaryButton
+          label={reauthBusy ? 'Vérification…' : 'Confirmer'}
+          icon="verified_user"
+          disabled={reauthBusy || !reauthPassword}
+          onPress={confirmReauth}
+        />
       </BottomSheet>
 
       {toast ? (
@@ -519,6 +691,12 @@ function makeStyles(c: AppColors) {
       fontSize: 14,
       lineHeight: 19,
       color: c.text,
+    },
+    reauthError: {
+      fontFamily: FontFamily.bodyMedium,
+      fontSize: 13,
+      lineHeight: 18,
+      color: c.error,
     },
     delete: {
       marginTop: 24,

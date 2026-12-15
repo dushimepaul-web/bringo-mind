@@ -8,8 +8,8 @@ import { Tint } from '@/constants/design';
 import { addDays } from '@/lib/demo-dates';
 
 import { DEMO_ACTIVITY, DEMO_HOUSEHOLD, DEMO_INVITATIONS, DEMO_MEMBERS } from './data';
-import { householdApi, toInvitation } from './services/household.service';
-import type { Activity, HouseholdRole, Invitation, Member } from './types';
+import { householdApi, toActivity, toInvitation } from './services/household.service';
+import type { Activity, HouseholdRole, Invitation, Member, SharedDoc, SharedEvent, SharedTask } from './types';
 
 type Snapshot = {
   /** Le foyer est optionnel : false = mode personnel uniquement. */
@@ -24,11 +24,17 @@ type Snapshot = {
   members: Member[];
   invitations: Invitation[];
   activity: Activity[];
+  /** Mode « api » : tâches, événements et documents réellement partagés avec le foyer. */
+  sharedTasks: SharedTask[];
+  sharedEvents: SharedEvent[];
+  sharedDocs: SharedDoc[];
+  /** true après le premier chargement (mode « api ») : évite d'afficher « pas de foyer » trop tôt. */
+  loaded: boolean;
   koraDismissed: boolean;
   flash: { text: string; undo?: () => void } | null;
 };
 
-let state: Snapshot = {
+const DEMO_STATE: Snapshot = {
   hasHousehold: true,
   id: null,
   version: 1,
@@ -38,9 +44,34 @@ let state: Snapshot = {
   members: DEMO_MEMBERS,
   invitations: DEMO_INVITATIONS,
   activity: DEMO_ACTIVITY,
+  sharedTasks: [],
+  sharedEvents: [],
+  sharedDocs: [],
+  loaded: true,
   koraDismissed: false,
   flash: null,
 };
+
+/** Mode « api » : rien de prérempli ; les suggestions de Kora attendent l'IA (koraDismissed). */
+const API_STATE: Snapshot = {
+  hasHousehold: false,
+  id: null,
+  version: 1,
+  name: '',
+  createdAt: new Date(),
+  demoContent: false,
+  members: [],
+  invitations: [],
+  activity: [],
+  sharedTasks: [],
+  sharedEvents: [],
+  sharedDocs: [],
+  loaded: false,
+  koraDismissed: true,
+  flash: null,
+};
+
+let state: Snapshot = IS_DEMO ? DEMO_STATE : API_STATE;
 const listeners = new Set<() => void>();
 
 function emit(next: Partial<Snapshot>) {
@@ -57,7 +88,9 @@ function subscribe(listener: () => void) {
 
 const getSnapshot = () => state;
 
+/** Démo : ajoute une ligne d'activité locale. Mode « api » : l'activité vient du serveur (rechargée ensuite). */
 function log(entry: Omit<Activity, 'id' | 'at' | 'who'>) {
+  if (!IS_DEMO) return state.activity;
   const item: Activity = { ...entry, id: `a-${Date.now().toString(36)}`, who: 'claire', at: new Date() };
   return [item, ...state.activity];
 }
@@ -117,7 +150,10 @@ export const householdActions = {
     if (state.id) {
       remote(
         () => householdApi.invite(state.id!, email, role === 'admin' ? 'admin' : 'member'),
-        (dto) => emit({ invitations: state.invitations.map((entry) => (entry.id === localId ? toInvitation(dto) : entry)) }),
+        (dto) => {
+          emit({ invitations: state.invitations.map((entry) => (entry.id === localId ? toInvitation(dto) : entry)) });
+          void refreshActivity();
+        },
         () => emit({ invitations: state.invitations.filter((entry) => entry.id !== localId) }),
       );
     }
@@ -126,7 +162,7 @@ export const householdActions = {
     emit({
       invitations: state.invitations.map((entry) => (entry.id === id ? { ...entry, sentAt: new Date(), expiresAt: addDays(new Date(), 7) } : entry)),
     });
-    if (state.id) remote(() => householdApi.resendInvitation(state.id!, id), () => undefined);
+    if (state.id) remote(() => householdApi.resendInvitation(state.id!, id), () => void syncHousehold().catch(() => undefined));
   },
   cancelInvitation(id: string): () => void {
     const index = state.invitations.findIndex((entry) => entry.id === id);
@@ -149,9 +185,31 @@ export const householdActions = {
         member.id === toId ? { ...member, role: 'owner' } : member.role === 'owner' ? { ...member, role: 'admin' } : member,
       ),
     });
-    if (state.id) remote(() => householdApi.transfer(state.id!, toId, state.version), () => undefined, () => emit({ members: before }));
+    if (state.id)
+      remote(
+        () => householdApi.transfer(state.id!, toId, state.version),
+        () => void syncHousehold().catch(() => undefined),
+        () => emit({ members: before }),
+      );
   },
   createHousehold(name: string, inviteEmail?: string) {
+    if (!IS_DEMO) {
+      // Mode « api » : le foyer, ses membres et l'activité viennent de la réponse du serveur.
+      emit({ hasHousehold: true, loaded: true, name: name.trim(), createdAt: new Date(), members: [], invitations: [], activity: [] });
+      remote(
+        () => householdApi.create(name.trim()),
+        (dto) => {
+          emit({ id: dto.id, version: dto.version, name: dto.name, createdAt: new Date(dto.created_at) });
+          void syncHousehold()
+            .catch(() => undefined)
+            .then(() => {
+              if (inviteEmail) householdActions.invite(inviteEmail, 'admin');
+            });
+        },
+        () => emit({ hasHousehold: false, id: null }),
+      );
+      return;
+    }
     const me = DEMO_MEMBERS.find((member) => member.you) ?? DEMO_MEMBERS[0];
     emit({
       hasHousehold: true,
@@ -193,6 +251,20 @@ export const householdActions = {
   previewWithoutHousehold() {
     emit({ hasHousehold: false });
   },
+  /** Quitter le foyer (membre, pas propriétaire) : DELETE de son propre membre, puis rechargement. */
+  async leave() {
+    const me = state.members.find((member) => member.you);
+    if (!state.id || !me) return;
+    await householdApi.removeMember(state.id, me.id);
+    await syncHousehold();
+  },
+  /** Renommer le foyer (PATCH avec la version). Lève l'erreur pour l'écran. */
+  async rename(name: string) {
+    if (!state.id) return;
+    const dto = await householdApi.update(state.id, state.version, { name: name.trim() });
+    emit({ name: dto.name, version: dto.version });
+    void refreshActivity();
+  },
   dismissKora() {
     emit({ koraDismissed: true });
   },
@@ -210,18 +282,34 @@ export async function syncHousehold(): Promise<void> {
   if (IS_DEMO) return;
   const result = await householdApi.load();
   if (!result) {
-    emit({ hasHousehold: false, id: null });
+    emit({ ...API_STATE, loaded: true, flash: state.flash });
     return;
   }
+  const id = result.household.id;
+  const [activity, shared] = await Promise.all([
+    householdApi.activity(id).catch(() => []),
+    householdApi.shared(id, result.members),
+  ]);
   emit({
     hasHousehold: true,
-    id: result.household.id,
+    loaded: true,
+    id,
     version: result.household.version,
     name: result.household.name,
     createdAt: new Date(result.household.created_at),
     demoContent: false,
     members: result.members,
-    invitations: result.invitations,
-    activity: [],
+    invitations: result.invitations.filter((entry) => entry.expiresAt.getTime() > Date.now()),
+    activity: (activity ?? []).map(toActivity),
+    sharedTasks: shared.tasks,
+    sharedEvents: shared.events,
+    sharedDocs: shared.docs,
   });
+}
+
+/** Recharge seulement l'activité (après une action). */
+async function refreshActivity(): Promise<void> {
+  if (IS_DEMO || !state.id) return;
+  const items = await householdApi.activity(state.id).catch(() => null);
+  if (items) emit({ activity: items.map(toActivity) });
 }

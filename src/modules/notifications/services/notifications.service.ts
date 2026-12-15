@@ -3,6 +3,7 @@
 import type { Href } from 'expo-router';
 
 import { api, getPage } from '@/lib/api';
+import { notificationRoute } from '@/lib/notification-link';
 
 import type { AppNotification, NotificationKind } from '../store';
 
@@ -18,23 +19,43 @@ export type NotificationDto = {
   priority: number;
 };
 
-function kindOf(link: string | null): NotificationKind {
-  if (!link) return 'task';
+/** Type d'une notification : catégorie du serveur (`task`, `event`, `document`, `household`…), sinon déduit du lien. */
+function kindOf(dto: Pick<NotificationDto, 'category' | 'link'>): NotificationKind {
+  const category = (dto.category ?? '').toLowerCase();
+  if (category === 'event' || category === 'calendar') return 'event';
+  if (category === 'document' || category === 'documents') return 'document';
+  if (category === 'household') return 'household';
+  if (category === 'task' || category === 'reminder') return 'task';
+  const link = dto.link ?? '';
   if (/calendar|event/i.test(link)) return 'event';
   if (/document/i.test(link)) return 'document';
   if (/household|member|invite|foyer/i.test(link)) return 'household';
   return 'task';
 }
 
+/**
+ * Écran à ouvrir. Le lien du serveur suit les routes du site (« /tasks/{id} », « /documents »,
+ * « /admin/supervision »…) : on n'ouvre un détail que si le lien porte un identifiant.
+ */
 function hrefOf(dto: NotificationDto): Href {
-  const link = dto.link ?? '';
-  const id = link.split('/').filter(Boolean).pop() ?? '';
-  if (/\/tasks\//i.test(link)) return { pathname: '/tasks/detail', params: { id } };
-  if (/calendar|event/i.test(link)) return { pathname: '/calendar/detail', params: { id } };
-  if (/document/i.test(link)) return { pathname: '/documents/detail', params: { id } };
-  if (/household|member|invite/i.test(link)) return '/household/members';
-  return '/notifications';
+  return notificationRoute(dto.link);
 }
+
+/** Envoi d'une notification sur un canal (`DeliveryOut`). */
+export type DeliveryDto = {
+  id: string;
+  notification_id: string | null;
+  reminder_id: string | null;
+  channel: 'in_app' | 'email' | 'web_push';
+  category: string;
+  provider: string | null;
+  status: string;
+  attempt_number: number;
+  scheduled_for: string;
+  attempted_at: string | null;
+  accepted_at: string | null;
+  error_message: string | null;
+};
 
 /** Préférences telles que renvoyées par l'API (`PreferencesOut`). */
 export type PreferencesDto = {
@@ -54,7 +75,7 @@ export type PreferencesDto = {
 export function toNotification(dto: NotificationDto): AppNotification {
   return {
     id: dto.id,
-    kind: kindOf(dto.link),
+    kind: kindOf(dto),
     title: dto.title,
     body: dto.body ?? '',
     at: new Date(dto.created_at),
@@ -77,4 +98,11 @@ export const notificationsApi = {
   /** API-NOT-003 / 004 : préférences de notification (canaux, heures de silence, résumés…). */
   preferences: () => api.get<PreferencesDto>('/notifications/preferences'),
   savePreferences: (body: Partial<PreferencesDto>) => api.put<PreferencesDto>('/notifications/preferences', body),
+  /** Historique des envois (canal, statut, erreur du fournisseur). */
+  deliveries: (limit = 50) => getPage<DeliveryDto>('/notifications/deliveries', { limit }),
+  /** API-NOT-020 : enregistre l'appareil pour les notifications push (jeton FCM/APNs). */
+  registerPushDevice: (token: string, platform: 'android' | 'ios') =>
+    api.post('/notifications/push-devices', { platform, token }),
+  /** API-NOT-021 : désinscrit l'appareil (déconnexion). */
+  unregisterPushDevice: () => api.delete('/notifications/push-devices'),
 };
